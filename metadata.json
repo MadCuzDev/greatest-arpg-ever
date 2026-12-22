@@ -1,0 +1,6 @@
+{
+  "name": "Ashen Reliquary",
+  "description": "Gothic dark-fantasy automated ARPG incremental with live 60 FPS combat, skill specialization trees, linked support gems, a shared 112-node passive web, Exalted/Legendary Potential slamming, Divinity Slates, and rollable Atlas maps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
