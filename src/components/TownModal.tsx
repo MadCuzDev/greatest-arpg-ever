@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Archive, ArrowDownUp, Coins, RefreshCw, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { Archive, ArrowDownUp, Check, Coins, Pencil, RefreshCw, ShoppingBag, Sparkles, X } from 'lucide-react';
 import { EXILE_HIDEOUT, getTownForAct } from '../game/data/atlas';
 import {
   ARCANIST_VENDOR_OFFERS,
@@ -14,9 +14,9 @@ import {
   INVENTORY_COLS,
   INVENTORY_ROWS,
   normalizeGridItems,
+  normalizeStashTabNames,
   STASH_COLS,
   STASH_ROWS,
-  STASH_TAB_NAMES,
 } from '../game/inventoryGrid';
 import { arpgAudio } from '../game/engine/audio';
 import { EquipSlotKey, FlaskHudState, GameState, GearItem } from '../game/types';
@@ -40,6 +40,7 @@ interface TownModalProps {
   gearOffers: VendorGearOffer[];
   onClose: () => void;
   onUpdateGearBundle: (updater: (cur: InventoryBundle) => InventoryBundle) => void;
+  onRenameStashTab: (tabIndex: number, name: string) => void;
   onBuyVendorGear: (offerId: string) => void;
   onRefreshVendorGear: () => void;
   onSellItemToVendor: (itemId: string) => void;
@@ -56,6 +57,7 @@ export const TownModal: React.FC<TownModalProps> = ({
   gearOffers,
   onClose,
   onUpdateGearBundle,
+  onRenameStashTab,
   onBuyVendorGear,
   onRefreshVendorGear,
   onSellItemToVendor,
@@ -63,12 +65,27 @@ export const TownModal: React.FC<TownModalProps> = ({
   onBuyArcanistOffer,
 }) => {
   const hubDef = isHideout ? EXILE_HIDEOUT : getTownForAct(townAct);
+  const tabNames = normalizeStashTabNames(state.stashTabNames);
   const [stashTab, setStashTab] = useState<number>(0);
+  const [editingTabIdx, setEditingTabIdx] = useState<number | null>(null);
+  const [editingTabDraft, setEditingTabDraft] = useState<string>('');
   const [vendorTab, setVendorTab] = useState<'buy' | 'sell'>('buy');
   const [held, setHeld] = useState<HeldCursorItem | null>(null);
   const [hoveredItem, setHoveredItem] = useState<GearItem | null>(null);
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
   const [notice, setNotice] = useState<string>('');
+
+  const beginRenameTab = (idx: number) => {
+    setStashTab(idx);
+    setEditingTabIdx(idx);
+    setEditingTabDraft(tabNames[idx] || String(idx + 1));
+  };
+
+  const commitRenameTab = () => {
+    if (editingTabIdx === null) return;
+    onRenameStashTab(editingTabIdx, editingTabDraft);
+    setEditingTabIdx(null);
+  };
 
   useEffect(() => {
     if (!held) return;
@@ -97,7 +114,7 @@ export const TownModal: React.FC<TownModalProps> = ({
   const transferInventoryToStash = (item: GearItem) => {
     const spot = findFreeGridSpot(state.stash, item, STASH_COLS, STASH_ROWS, stashTab);
     if (!spot) {
-      setNotice(`${STASH_TAB_NAMES[stashTab]} has no room for ${item.name}. Try another Stash Tab.`);
+      setNotice(`Tab "${tabNames[stashTab]}" has no room for ${item.name}. Try another Stash Tab.`);
       return;
     }
     arpgAudio.playForge(false);
@@ -282,7 +299,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                 Reliquary Stash · {hubDef.name}
               </h2>
               <span className="text-[11px] font-mono text-[#9E9589]">
-                Ctrl+Click to transfer · Left-Click to drag/swap
+                Ctrl+Click transfer · Right-Click or Double-Click tab to rename
               </span>
             </div>
             <div className="flex items-center gap-3">
@@ -313,20 +330,83 @@ export const TownModal: React.FC<TownModalProps> = ({
             {/* LEFT: 12x12 Stash Grid with 4 Tabs */}
             <div className="space-y-2.5 flex flex-col items-center">
               <div className="w-full flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1">
-                  {STASH_TAB_NAMES.map((name, idx) => (
-                    <button
-                      key={name}
-                      onClick={() => setStashTab(idx)}
-                      className={`px-2.5 py-1 text-[11px] font-medium rounded-t border-t border-x transition-colors whitespace-nowrap ${
-                        stashTab === idx
-                          ? 'bg-[#261F33] border-[#D4A853] text-[#F5E6C8]'
-                          : 'bg-[#14111C] border-[#2C2538] text-[#9E9589] hover:text-[#EDE7DA]'
-                      }`}
-                    >
-                      {name} ({tabCount(idx)})
-                    </button>
-                  ))}
+                <div className="flex items-center gap-1 flex-wrap">
+                  {tabNames.map((name, idx) =>
+                    editingTabIdx === idx ? (
+                      <div
+                        key={`edit-${idx}`}
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded-t border-t border-x bg-[#261F33] border-[#D4A853]"
+                      >
+                        <input
+                          type="text"
+                          value={editingTabDraft}
+                          maxLength={20}
+                          autoFocus
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => setEditingTabDraft(e.target.value)}
+                          onBlur={commitRenameTab}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitRenameTab();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditingTabIdx(null);
+                            }
+                          }}
+                          className="w-20 bg-[#110F17] border border-[#4E4266] rounded px-1.5 py-0.5 text-[11px] text-[#F5E6C8] focus:outline-none focus:border-[#D4A853]"
+                          aria-label={`Rename stash tab ${idx + 1}`}
+                        />
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            commitRenameTab();
+                          }}
+                          className="p-0.5 text-[#D4A853] hover:text-[#FDE68A]"
+                          title="Save tab name"
+                          aria-label="Save tab name"
+                        >
+                          <Check className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        key={`tab-${idx}`}
+                        className={`flex items-center rounded-t border-t border-x transition-colors ${
+                          stashTab === idx
+                            ? 'bg-[#261F33] border-[#D4A853] text-[#F5E6C8]'
+                            : 'bg-[#14111C] border-[#2C2538] text-[#9E9589] hover:text-[#EDE7DA]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setStashTab(idx)}
+                          onDoubleClick={() => beginRenameTab(idx)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            beginRenameTab(idx);
+                          }}
+                          title="Click to view · Right-click or double-click to rename"
+                          className="px-2.5 py-1 text-[11px] font-medium whitespace-nowrap"
+                        >
+                          {name} ({tabCount(idx)})
+                        </button>
+                        {stashTab === idx && (
+                          <button
+                            type="button"
+                            onClick={() => beginRenameTab(idx)}
+                            title="Rename tab"
+                            aria-label={`Rename tab ${name}`}
+                            className="pr-2 pl-0.5 py-1 text-[#A79EB2] hover:text-[#F5E6C8]"
+                          >
+                            <Pencil className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  )}
                 </div>
                 <button
                   onClick={() => {

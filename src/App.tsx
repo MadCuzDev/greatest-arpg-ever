@@ -36,6 +36,7 @@ import {
 import {
   INVENTORY_COLS,
   INVENTORY_ROWS,
+  normalizeStashTabNames,
   tryAddItemToGrid,
 } from './game/inventoryGrid';
 import {
@@ -180,6 +181,8 @@ export default function App() {
     maxHp: build.maxLife,
     ward: build.maxWard,
     maxWard: build.maxWard,
+    mana: build.maxMana,
+    maxMana: build.maxMana,
     killsInZone: 0,
     killsToBoss: state.activeRun.killsToBoss,
     bossActive: false,
@@ -198,9 +201,10 @@ export default function App() {
     secondaryCdRatio: 0,
     flasks: [
       { id: 'life', key: '1', name: 'Crimson Life Flask', charges: 60, maxCharges: 60, activeRemaining: 0, duration: 3.0, color: '#DC2626' },
-      { id: 'quicksilver', key: '2', name: 'Quicksilver Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#34D399' },
-      { id: 'diamond', key: '3', name: 'Diamond Sulphur Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#F59E0B' },
-      { id: 'granite', key: '4', name: 'Obsidian Ward Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 4.5, color: '#60A5FA' },
+      { id: 'mana', key: '2', name: 'Sapphire Mana Flask', charges: 60, maxCharges: 60, activeRemaining: 0, duration: 3.5, color: '#2563EB' },
+      { id: 'quicksilver', key: '3', name: 'Quicksilver Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#34D399' },
+      { id: 'diamond', key: '4', name: 'Diamond Sulphur Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#F59E0B' },
+      { id: 'granite', key: '5', name: 'Granite Bastion Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 4.5, color: '#7DD3FC' },
     ],
     groundLootCount: 0,
     autoPilot: false,
@@ -223,7 +227,9 @@ export default function App() {
   const availableSkillPointsTotal = useMemo(() => {
     const primaryProg = state.skillProgress[state.primarySkillId];
     const spent = Object.values(primaryProg.allocatedNodes).reduce((s, r) => s + r, 0);
-    return Math.max(0, Math.min(20, 1 + primaryProg.level) - spent);
+    const primaryDef = ACTIVE_SKILLS[state.primarySkillId];
+    const maxTreePts = primaryDef.tree.reduce((s, n) => s + n.maxRank, 0);
+    return Math.max(0, Math.min(maxTreePts, 1 + primaryProg.level) - spent);
   }, [state.skillProgress, state.primarySkillId]);
 
   const combatEvents = useMemo<CombatEvents>(
@@ -252,12 +258,10 @@ export default function App() {
           const nextSkillProgress = { ...prev.skillProgress };
           for (const sid of [prev.primarySkillId, prev.secondarySkillId] as SkillId[]) {
             const sp = { ...nextSkillProgress[sid] };
-            if (sp.level < 19) {
-              sp.xp += Math.round(xp * (sid === prev.primarySkillId ? 0.95 : 0.65));
-              while (sp.level < 19 && sp.xp >= skillXpRequired(sp.level)) {
-                sp.xp -= skillXpRequired(sp.level);
-                sp.level += 1;
-              }
+            sp.xp += Math.round(xp * (sid === prev.primarySkillId ? 0.95 : 0.65));
+            while (sp.xp >= skillXpRequired(sp.level)) {
+              sp.xp -= skillXpRequired(sp.level);
+              sp.level += 1;
             }
             nextSkillProgress[sid] = sp;
           }
@@ -594,8 +598,10 @@ export default function App() {
           return;
         }
         if (kind === 'town_forge') {
-          setActiveTownModal(null);
-          setActiveDrawer('forge');
+          if (stateRef.current.activeRun.isTown) {
+            setActiveTownModal(null);
+            setActiveDrawer('forge');
+          }
           return;
         }
         if (kind === 'town_noticeboard') {
@@ -734,6 +740,7 @@ export default function App() {
   );
 
   const handleToggleDrawer = useCallback((panel: Exclude<DrawerPanelId, null>) => {
+    if (panel === 'forge' && !stateRef.current.activeRun.isTown) return;
     setActiveTownModal(null);
     setActiveDrawer((cur) => (cur === panel ? null : panel));
   }, []);
@@ -828,7 +835,8 @@ export default function App() {
       if (!node) return prev;
       const prog = prev.skillProgress[skillId];
       const spent = Object.values(prog.allocatedNodes).reduce((s, r) => s + r, 0);
-      const maxPts = Math.min(20, 1 + prog.level);
+      const maxTreePts = def.tree.reduce((s, n) => s + n.maxRank, 0);
+      const maxPts = Math.min(maxTreePts, 1 + prog.level);
       const curRank = prog.allocatedNodes[nodeId] || 0;
       if (spent >= maxPts || curRank >= node.maxRank) return prev;
       if (!node.isStart && !node.connections.some((c) => (prog.allocatedNodes[c] || 0) > 0)) return prev;
@@ -938,6 +946,16 @@ export default function App() {
     });
   }, []);
 
+  const handleRenameStashTab = useCallback((tabIndex: number, rawName: string) => {
+    setState((prev) => {
+      const nextNames = normalizeStashTabNames(prev.stashTabNames);
+      if (tabIndex < 0 || tabIndex >= nextNames.length) return prev;
+      const trimmed = rawName.trim().slice(0, 20);
+      nextNames[tabIndex] = trimmed.length > 0 ? trimmed : String(tabIndex + 1);
+      return { ...prev, stashTabNames: nextNames };
+    });
+  }, []);
+
   const handleUpdateGearBundle = useCallback(
     (updater: (cur: InventoryBundle) => InventoryBundle) => {
       setState((prev) => {
@@ -1000,11 +1018,6 @@ export default function App() {
         },
       };
     });
-  }, []);
-
-  const handleSendToForge = useCallback((itemId: string) => {
-    setFocusedForgeItemId(itemId);
-    setActiveDrawer('forge');
   }, []);
 
   const handleEquipSlate = useCallback((slotIndex: number, slateId: string | null) => {
@@ -1581,12 +1594,6 @@ export default function App() {
     handleEnterTown(act, true);
   }, [handleEnterHideout, handleEnterTown, handleReturnFromTown]);
 
-  const handleOpenStash = useCallback(() => {
-    if (!stateRef.current.activeRun.isTown) return;
-    setActiveDrawer(null);
-    setActiveTownModal('stash');
-  }, []);
-
   const activeTownAct = (
     state.activeRun.townAct ??
     (state.activeRun.isHideout
@@ -1611,12 +1618,13 @@ export default function App() {
     });
   }, [state.started, state.activeRun.isTown, activeTownAct, state.level]);
 
-  // Safety guard: never keep Town Stash/Vendor modals open outside a Town or Hideout
+  // Safety guard: never keep Town Stash, Vendors, or Forge open outside a Town or Hideout
   useEffect(() => {
-    if (!state.activeRun.isTown && activeTownModal) {
-      setActiveTownModal(null);
+    if (!state.activeRun.isTown) {
+      if (activeTownModal) setActiveTownModal(null);
+      if (activeDrawer === 'forge') setActiveDrawer(null);
     }
-  }, [state.activeRun.isTown, activeTownModal]);
+  }, [state.activeRun.isTown, activeTownModal, activeDrawer]);
 
   const handleBuyVendorGear = useCallback(
     (offerId: string) => {
@@ -1905,8 +1913,8 @@ export default function App() {
   const drawerTitle: Record<Exclude<DrawerPanelId, null>, string> = {
     skills: 'Skills, Support Gems & Specialization Trees [K]',
     passives: 'Shared Passive Web & Abyssal Jewels [P]',
-    gear: 'Equipment, Loot Stash & Divinity Slates [I]',
-    forge: 'Reliquary Forge & Eternity Sanctum [C]',
+    gear: 'Equipment, Inventory Grid & Divinity Slates [I]',
+    forge: 'Reliquary Forge & Eternity Sanctum',
     atlas: 'Campaign World Map (Acts 1–4) & Atlas Map Device [M]',
     coop: 'Online Co-op Party, Live Lobby & Cloud Saves [O]',
   };
@@ -1953,7 +1961,6 @@ export default function App() {
         onTownPortal={handleTownPortal}
         onReturnFromTown={handleReturnFromTown}
         canReturnFromTown={Boolean(townReturnRun)}
-        onOpenStash={handleOpenStash}
       />
 
       {/* POEXILE-STYLE GOTHIC OVERLAY PANELS (Press P / K / I / C / M or click HUD dock) */}
@@ -2015,20 +2022,16 @@ export default function App() {
                 state={state}
                 build={build}
                 flasks={hud.flasks}
-                isInSafeHub={Boolean(state.activeRun.isTown)}
                 onUpdateGearBundle={handleUpdateGearBundle}
-                onOpenStash={handleOpenStash}
-                onOpenTownPortal={handleTownPortal}
                 onSalvageItem={handleSalvageItem}
                 onSalvageFiltered={handleSalvageFiltered}
-                onSendToForge={handleSendToForge}
                 onEquipSlate={handleEquipSlate}
                 onSalvageSlate={handleSalvageSlate}
                 onUpdateLootFilter={handleUpdateLootFilter}
               />
             )}
 
-            {activeDrawer === 'forge' && (
+            {activeDrawer === 'forge' && state.activeRun.isTown && (
               <ForgeSanctumPanel
                 state={state}
                 focusedItemId={focusedForgeItemId}
@@ -2093,6 +2096,7 @@ export default function App() {
           gearOffers={vendorStockByAct[activeTownAct]?.offers || []}
           onClose={() => setActiveTownModal(null)}
           onUpdateGearBundle={handleUpdateGearBundle}
+          onRenameStashTab={handleRenameStashTab}
           onBuyVendorGear={handleBuyVendorGear}
           onRefreshVendorGear={handleRefreshVendorGear}
           onSellItemToVendor={handleSellItemToVendor}

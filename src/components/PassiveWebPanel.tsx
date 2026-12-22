@@ -25,8 +25,9 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
   onSocketJewel,
 }) => {
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [zoom, setZoom] = useState(0.88);
+  const [zoom, setZoom] = useState(0.42);
   const [search, setSearch] = useState('');
+  const [matchCursor, setMatchCursor] = useState(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string>(ORIGINS[state.origin].startNodeId);
   const draggingRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
     active: false,
@@ -56,15 +57,24 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
   }, []);
 
   const searchLower = search.trim().toLowerCase();
-  const matchingIds = useMemo(() => {
-    if (!searchLower) return new Set<string>();
-    const s = new Set<string>();
-    for (const n of PASSIVE_NODES) {
-      const hay = `${n.name} ${n.description} ${n.downside || ''} ${n.cluster || ''}`.toLowerCase();
-      if (hay.includes(searchLower)) s.add(n.id);
-    }
-    return s;
+  const matchingList = useMemo(() => {
+    if (!searchLower) return [] as PassiveNodeDef[];
+    return PASSIVE_NODES.filter((n) => {
+      const hay = `${n.name} ${n.description} ${n.downside || ''} ${n.cluster || ''} ${n.kind}`.toLowerCase();
+      return hay.includes(searchLower);
+    });
   }, [searchLower]);
+  const matchingIds = useMemo(() => new Set(matchingList.map((n) => n.id)), [matchingList]);
+
+  const jumpToNextMatch = () => {
+    if (matchingList.length === 0) return;
+    const idx = matchCursor % matchingList.length;
+    const target = matchingList[idx];
+    setSelectedNodeId(target.id);
+    setPan({ x: -target.x, y: -target.y });
+    setZoom((z) => Math.max(z, 0.82));
+    setMatchCursor((c) => c + 1);
+  };
 
   const selectedNode = PASSIVE_NODE_MAP[selectedNodeId] || PASSIVE_NODES[0];
   const isSelectedAllocated = allocatedSet.has(selectedNode.id);
@@ -99,7 +109,7 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
-    setZoom((z) => Math.max(0.45, Math.min(1.85, z - e.deltaY * 0.0009)));
+    setZoom((z) => Math.max(0.18, Math.min(2.2, z * (e.deltaY > 0 ? 0.9 : 1.11))));
   };
 
   const handleNodeClick = (node: PassiveNodeDef) => {
@@ -109,8 +119,8 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
     }
   };
 
-  const viewW = 1220 / zoom;
-  const viewH = 980 / zoom;
+  const viewW = 1480 / zoom;
+  const viewH = 1140 / zoom;
   const viewX = -viewW / 2 - pan.x;
   const viewY = -viewH / 2 - pan.y;
 
@@ -132,18 +142,34 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="relative">
+          <div className="relative flex items-center gap-1.5">
             <Search className="w-3.5 h-3.5 text-[#8E859A] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search crit, chain, explode..."
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setMatchCursor(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') jumpToNextMatch();
+              }}
+              placeholder="Search crit, proj, jewel..."
               className="pl-8 pr-3 py-1.5 text-xs bg-[#110F17] border border-[#2C2738] rounded text-[#EDE7DA] placeholder-[#6F677D] focus:outline-none focus:border-[#D4A853] w-48"
             />
+            {searchLower && (
+              <button
+                onClick={jumpToNextMatch}
+                disabled={matchingList.length === 0}
+                className="px-2 py-1.5 rounded bg-[#181520] border border-[#38BDF8]/60 text-[11px] font-mono text-[#7DD3FC] hover:bg-[#1E293B] disabled:opacity-40 whitespace-nowrap"
+                title="Jump to matching node"
+              >
+                {matchingList.length} found
+              </button>
+            )}
           </div>
           <button
-            onClick={() => setZoom((z) => Math.min(1.85, z + 0.18))}
+            onClick={() => setZoom((z) => Math.min(2.2, z * 1.25))}
             className="p-1.5 rounded bg-[#181520] border border-[#2C2738] text-[#C8C0B4] hover:border-[#D4A853]"
             title="Zoom In"
             aria-label="Zoom In"
@@ -151,7 +177,7 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
           <button
-            onClick={() => setZoom((z) => Math.max(0.45, z - 0.18))}
+            onClick={() => setZoom((z) => Math.max(0.18, z / 1.25))}
             className="p-1.5 rounded bg-[#181520] border border-[#2C2738] text-[#C8C0B4] hover:border-[#D4A853]"
             title="Zoom Out"
             aria-label="Zoom Out"
@@ -160,13 +186,25 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
           </button>
           <button
             onClick={() => {
-              setPan({ x: 0, y: 0 });
-              setZoom(0.88);
+              const startNode = PASSIVE_NODE_MAP[originStartId];
+              setPan(startNode ? { x: -startNode.x, y: -startNode.y } : { x: 0, y: 0 });
+              setZoom(0.92);
             }}
             className="px-2.5 py-1.5 rounded bg-[#181520] border border-[#2C2738] text-xs text-[#C8C0B4] hover:border-[#D4A853] flex items-center gap-1 whitespace-nowrap"
+            title="Center on your Origin Hub"
           >
             <Compass className="w-3.5 h-3.5" />
-            <span>Center</span>
+            <span>Origin</span>
+          </button>
+          <button
+            onClick={() => {
+              setPan({ x: 0, y: 0 });
+              setZoom(0.42);
+            }}
+            className="px-2.5 py-1.5 rounded bg-[#181520] border border-[#2C2738] text-xs text-[#D4A853] hover:border-[#D4A853] whitespace-nowrap"
+            title="Fit entire Passive Web"
+          >
+            Fit All
           </button>
         </div>
       </div>
@@ -181,10 +219,14 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
           onPointerUp={handlePointerUp}
           onWheel={handleWheel}
         >
-          {/* Decorative Astrolabe Rings */}
+          {/* Decorative Concentric Astrolabe Rings */}
           <circle cx="0" cy="0" r="165" fill="none" stroke="rgba(212,168,83,0.09)" strokeWidth="2" />
           <circle cx="0" cy="0" r="295" fill="none" stroke="rgba(212,168,83,0.07)" strokeWidth="2" strokeDasharray="8 8" />
-          <circle cx="0" cy="0" r="445" fill="none" stroke="rgba(200,40,40,0.09)" strokeWidth="2" />
+          <circle cx="0" cy="0" r="455" fill="none" stroke="rgba(200,40,40,0.08)" strokeWidth="2" />
+          <ellipse cx="0" cy="0" rx="655" ry="545" fill="none" stroke="rgba(212,168,83,0.09)" strokeWidth="2.5" strokeDasharray="12 10" />
+          <ellipse cx="0" cy="0" rx="895" ry="755" fill="none" stroke="rgba(200,40,40,0.10)" strokeWidth="2.5" />
+          <ellipse cx="0" cy="0" rx="1120" ry="945" fill="none" stroke="rgba(212,168,83,0.12)" strokeWidth="3" strokeDasharray="16 12" />
+          <ellipse cx="0" cy="0" rx="1425" ry="1202" fill="none" stroke="rgba(200,40,40,0.13)" strokeWidth="3" />
 
           {/* Inter-webbed Connections */}
           {edges.map(([a, b]) => {
@@ -277,13 +319,15 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
                   />
                 )}
 
-                {(node.kind === 'keystone' || node.kind === 'origin' || node.kind === 'notable') && (
+                {(node.kind === 'origin' ||
+                  (node.kind === 'keystone' && (zoom >= 0.25 || isSelected || isMatch)) ||
+                  (node.kind === 'notable' && (zoom >= 0.56 || isSelected || isMatch))) && (
                   <text
                     x={node.x}
-                    y={node.y + r + 15}
+                    y={node.y + r + 16}
                     textAnchor="middle"
-                    fill={alloc ? '#F5E6C8' : '#9E9589'}
-                    fontSize={node.kind === 'keystone' ? '12' : '10.5'}
+                    fill={alloc ? '#F5E6C8' : node.kind === 'keystone' ? '#FCA5A5' : '#9E9589'}
+                    fontSize={node.kind === 'keystone' ? '13.5' : '11'}
                     fontWeight="600"
                     fontFamily="Plus Jakarta Sans, sans-serif"
                   >

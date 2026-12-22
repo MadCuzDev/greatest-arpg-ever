@@ -123,7 +123,8 @@ export const OriginSelect: React.FC<OriginSelectProps> = ({
                     </div>
                     <div className="flex items-center justify-between font-mono tabular-nums text-[11px] text-[#9E9589] pt-1">
                       <span>Life {o.baseStats.life}</span>
-                      <span>Ward {o.baseStats.ward}</span>
+                      <span className="text-[#7DD3FC]">ES {o.baseStats.ward}</span>
+                      <span className="text-[#60A5FA]">Mana {o.baseStats.mana}</span>
                       <span>Arm {o.baseStats.armor}</span>
                       <span>Eva {o.baseStats.evasion}</span>
                     </div>

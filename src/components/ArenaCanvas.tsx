@@ -16,7 +16,6 @@ import {
   Flame,
   Snowflake,
   Hammer,
-  Archive,
   Home,
   RotateCcw,
 } from 'lucide-react';
@@ -64,7 +63,6 @@ interface ArenaCanvasProps {
   onTownPortal: () => void;
   onReturnFromTown: () => void;
   canReturnFromTown: boolean;
-  onOpenStash: () => void;
 }
 
 export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
@@ -101,7 +99,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   onTownPortal,
   onReturnFromTown,
   canReturnFromTown,
-  onOpenStash,
 }) => {
   const webglMountRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -244,11 +241,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         onToggleDrawer('skills');
         return;
       }
-      if (e.code === 'KeyC') {
-        e.preventDefault();
-        onToggleDrawer('forge');
-        return;
-      }
       if (e.code === 'KeyM') {
         e.preventDefault();
         onToggleDrawer('atlas');
@@ -320,7 +312,9 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   };
 
   const hpPct = hud.maxHp > 0 ? Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100)) : 100;
-  const wardPct = hud.maxWard > 0 ? Math.max(0, Math.min(100, (hud.ward / hud.maxWard) * 100)) : 0;
+  const esPct = hud.maxWard > 0 ? Math.max(0, Math.min(100, (hud.ward / hud.maxWard) * 100)) : 0;
+  const manaPct = hud.maxMana > 0 ? Math.max(0, Math.min(100, (hud.mana / hud.maxMana) * 100)) : 0;
+  const dashCdRatio = hud.dashMaxCd > 0 ? Math.max(0, Math.min(1, hud.dashCdRemaining / hud.dashMaxCd)) : 0;
   const bossPct = hud.bossMaxHp > 0 ? Math.max(0, Math.min(100, (hud.bossHp / hud.bossMaxHp) * 100)) : 0;
   const progressPct = hud.killsToBoss > 0 ? Math.min(100, (hud.killsInZone / hud.killsToBoss) * 100) : 0;
   const xpPct = xpToNext > 0 ? Math.min(100, (xp / xpToNext) * 100) : 0;
@@ -395,19 +389,15 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           </div>
 
           {hud.isTown || activeRun.isTown ? (
-            <div className="mt-1 space-y-2">
+            <div className="mt-1 space-y-1.5">
               <div className="text-[11px] font-mono text-[#D4A853]/90">
-                Safe Sanctuary · Life, Ward &amp; Flasks Refilled
+                Safe Sanctuary · Life, ES, Mana &amp; Flasks Refilled
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap pointer-events-auto">
-                <button
-                  onClick={onOpenStash}
-                  className="px-2.5 py-1 rounded bg-[#211A2B] border border-[#D4A853]/70 text-[#FDE68A] hover:bg-[#2C2338] text-[11px] font-semibold flex items-center gap-1"
-                >
-                  <Archive className="w-3 h-3 text-[#D4A853]" />
-                  <span>Reliquary Stash</span>
-                </button>
-                {canReturnFromTown && (
+              <div className="text-[10px] font-mono text-[#9E9589]">
+                Click physical Stash, Forge, Vendors, or Waypoint in courtyard
+              </div>
+              {canReturnFromTown && (
+                <div className="flex items-center gap-1.5 flex-wrap pointer-events-auto pt-0.5">
                   <button
                     onClick={onReturnFromTown}
                     className="px-2.5 py-1 rounded bg-[#102436] border border-[#38BDF8]/80 text-[#E0F2FE] hover:bg-[#17334C] text-[11px] font-semibold flex items-center gap-1"
@@ -415,8 +405,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                     <RotateCcw className="w-3 h-3 text-[#38BDF8]" />
                     <span>{activeRun.nextZoneLabel || 'Return Portal'}</span>
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -710,19 +700,65 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         </button>
       </div>
 
-      {/* PATH OF EXILE BOTTOM HUD: LIFE GLOBE · FLASKS · SKILLS · MENUS · WARD GLOBE */}
+      {/* PATH OF EXILE BOTTOM HUD: LIFE + ENERGY SHIELD GLOBE · FLASKS · SKILLS · MENUS · MANA GLOBE */}
       <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-end gap-3 max-w-[98vw] px-2">
-        {/* LEFT: Blood Crimson Life Globe */}
-        <div className="relative w-[86px] h-[86px] rounded-full bg-[#160B0E] border-2 border-[#D4A853]/80 shadow-2xl overflow-hidden shrink-0">
+        {/* LEFT: Blood Crimson Life Globe with Path of Exile Energy Shield Crescent Overlay */}
+        <div
+          className={`relative w-[90px] h-[90px] rounded-full bg-[#160B0E] border-2 shadow-2xl overflow-hidden shrink-0 ${
+            hud.ward > 0 ? 'border-[#7DD3FC] shadow-[0_0_16px_rgba(56,189,248,0.45)]' : 'border-[#D4A853]/80'
+          }`}
+          title={`Life: ${hud.hp}/${hud.maxHp} · Energy Shield: ${hud.ward}/${hud.maxWard}`}
+        >
+          {/* Crimson Life Fill */}
           <div
             className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#7F1D1D] via-[#B91C1C] to-[#EF4444] transition-all duration-100"
             style={{ height: `${hpPct}%` }}
           />
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.22),transparent_60%)]" />
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-            <span className="text-[10px] font-semibold text-[#FDE68A] drop-shadow">LIFE</span>
-            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">{hud.hp}</span>
-            <span className="text-[10px] font-mono tabular-nums text-[#FECACA]/90 drop-shadow">/{hud.maxHp}</span>
+
+          {/* PoE-Style Energy Shield Luminous Cyan Overlay Shell (Left/Outer Crescent) */}
+          {hud.maxWard > 0 && (
+            <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none">
+              <defs>
+                <clipPath id="poe_es_fill_clip">
+                  <rect x="0" y={100 - esPct} width="100" height={esPct} />
+                </clipPath>
+                <linearGradient id="poe_es_grad" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#0284C7" stopOpacity="0.82" />
+                  <stop offset="55%" stopColor="#38BDF8" stopOpacity="0.72" />
+                  <stop offset="100%" stopColor="#BAE6FD" stopOpacity="0.88" />
+                </linearGradient>
+              </defs>
+              {/* Crescent shell hugging left/outer arc of the Life globe */}
+              <path
+                d="M 50 2 A 48 48 0 1 0 50 98 A 34 48 0 1 1 50 2 Z"
+                fill="url(#poe_es_grad)"
+                clipPath="url(#poe_es_fill_clip)"
+              />
+              {esPct > 0 && (
+                <path
+                  d="M 50 3 A 47 47 0 1 0 50 97"
+                  fill="none"
+                  stroke="#E0F2FE"
+                  strokeWidth="2.4"
+                  strokeOpacity="0.85"
+                  clipPath="url(#poe_es_fill_clip)"
+                />
+              )}
+            </svg>
+          )}
+
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.22),transparent_60%)] pointer-events-none" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none leading-tight">
+            <span className="text-[9px] font-semibold text-[#FDE68A] drop-shadow tracking-wide">LIFE</span>
+            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">
+              {hud.hp}
+              <span className="text-[9px] font-normal text-[#FECACA]/90">/{hud.maxHp}</span>
+            </span>
+            {hud.maxWard > 0 && (
+              <span className="text-[9px] font-mono font-semibold tabular-nums text-[#E0F2FE] drop-shadow mt-0.5">
+                ES {hud.ward}/{hud.maxWard}
+              </span>
+            )}
           </div>
         </div>
 
@@ -742,8 +778,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           </div>
 
           <div className="flex items-center gap-3 flex-wrap justify-center">
-            {/* 4 Flasks (Keys 1-4) */}
-            <div className="flex items-center gap-1.5">
+            {/* 5 PoE Belt Flasks (Keys 1-5) */}
+            <div className="flex items-center gap-1">
               {hud.flasks.map((fl, idx) => {
                 const fillPct = fl.maxCharges > 0 ? (fl.charges / fl.maxCharges) * 100 : 0;
                 const ready = fl.charges >= 20;
@@ -754,7 +790,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                     onClick={() => engineRef.current?.useFlask(idx)}
                     disabled={!ready}
                     title={`${fl.name} [${fl.key}] — Charges: ${fl.charges}/${fl.maxCharges}`}
-                    className={`relative w-9 h-12 rounded-sm border overflow-hidden transition-transform active:scale-95 ${
+                    className={`relative w-8 h-12 rounded-sm border overflow-hidden transition-transform active:scale-95 ${
                       active
                         ? 'border-[#FDE68A] ring-1 ring-[#D4A853]'
                         : ready
@@ -781,45 +817,63 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
             <div className="h-10 w-px bg-[#2D273A]" />
 
-            {/* Active Skill Bar */}
+            {/* Active Skill Bar (PoE-style: No cooldowns on Attacks/Spells, Mana Cost shown; Dash keeps cooldown) */}
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => onToggleDrawer('skills')}
-                className="relative w-12 h-12 rounded border border-[#D4A853]/80 bg-[#1A1624] flex flex-col items-center justify-center overflow-hidden hover:brightness-110"
-                title={`Primary Skill: ${build.primarySkill.name} (${movementMode === 'wasd' ? 'LMB / Q' : 'Q / Click Enemy'})`}
-              >
-                <Zap className="w-4 h-4" style={{ color: build.primarySkill.color }} />
-                <span className="text-[9px] font-mono text-[#F5E6C8] mt-0.5 truncate max-w-[44px]">
-                  {build.primarySkill.name.split(' ')[0]}
-                </span>
-                <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#D4A853]">
-                  {movementMode === 'wasd' ? 'LMB' : 'Q'}
-                </span>
-                {hud.primaryCdRatio > 0.05 && (
-                  <div
-                    className="absolute inset-0 bg-black/55 origin-bottom"
-                    style={{ transform: `scaleY(${hud.primaryCdRatio})` }}
-                  />
-                )}
-              </button>
+              {(() => {
+                const pOom = hud.mana < build.primarySkill.manaCost;
+                const sOom = hud.mana < build.secondarySkill.manaCost;
+                return (
+                  <>
+                    <button
+                      onClick={() => onToggleDrawer('skills')}
+                      className={`relative w-12 h-12 rounded border flex flex-col items-center justify-center overflow-hidden hover:brightness-110 ${
+                        pOom
+                          ? 'border-[#3B82F6]/45 bg-[#121321] opacity-75'
+                          : 'border-[#D4A853]/80 bg-[#1A1624]'
+                      }`}
+                      title={`Primary ${build.primarySkill.isSpell ? 'Spell' : 'Attack'}: ${build.primarySkill.name} (${movementMode === 'wasd' ? 'LMB / Q' : 'Q / Click Enemy'}) · ${build.primarySkill.castsPerSec} ${build.primarySkill.isSpell ? 'CPS' : 'APS'} · ${build.primarySkill.manaCost} Mana · No Cooldown`}
+                    >
+                      <Zap className="w-4 h-4" style={{ color: build.primarySkill.color }} />
+                      <span className="text-[9px] font-mono text-[#F5E6C8] mt-0.5 truncate max-w-[44px]">
+                        {build.primarySkill.name.split(' ')[0]}
+                      </span>
+                      <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#D4A853]">
+                        {movementMode === 'wasd' ? 'LMB' : 'Q'}
+                      </span>
+                      <span
+                        className={`absolute top-0.5 right-1 text-[8px] font-mono font-bold ${
+                          pOom ? 'text-[#F87171]' : 'text-[#60A5FA]'
+                        }`}
+                      >
+                        {build.primarySkill.manaCost}
+                      </span>
+                    </button>
 
-              <button
-                onClick={() => onToggleDrawer('skills')}
-                className="relative w-12 h-12 rounded border border-[#60A5FA]/75 bg-[#161926] flex flex-col items-center justify-center overflow-hidden hover:brightness-110"
-                title={`Secondary Skill: ${build.secondarySkill.name} (RMB / E)`}
-              >
-                <Zap className="w-4 h-4" style={{ color: build.secondarySkill.color }} />
-                <span className="text-[9px] font-mono text-[#DBEAFE] mt-0.5 truncate max-w-[44px]">
-                  {build.secondarySkill.name.split(' ')[0]}
-                </span>
-                <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#93C5FD]">RMB</span>
-                {hud.secondaryCdRatio > 0.05 && (
-                  <div
-                    className="absolute inset-0 bg-black/55 origin-bottom"
-                    style={{ transform: `scaleY(${hud.secondaryCdRatio})` }}
-                  />
-                )}
-              </button>
+                    <button
+                      onClick={() => onToggleDrawer('skills')}
+                      className={`relative w-12 h-12 rounded border flex flex-col items-center justify-center overflow-hidden hover:brightness-110 ${
+                        sOom
+                          ? 'border-[#3B82F6]/45 bg-[#121321] opacity-75'
+                          : 'border-[#60A5FA]/75 bg-[#161926]'
+                      }`}
+                      title={`Secondary ${build.secondarySkill.isSpell ? 'Spell' : 'Attack'}: ${build.secondarySkill.name} (RMB / E) · ${build.secondarySkill.castsPerSec} ${build.secondarySkill.isSpell ? 'CPS' : 'APS'} · ${build.secondarySkill.manaCost} Mana · No Cooldown`}
+                    >
+                      <Zap className="w-4 h-4" style={{ color: build.secondarySkill.color }} />
+                      <span className="text-[9px] font-mono text-[#DBEAFE] mt-0.5 truncate max-w-[44px]">
+                        {build.secondarySkill.name.split(' ')[0]}
+                      </span>
+                      <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#93C5FD]">RMB</span>
+                      <span
+                        className={`absolute top-0.5 right-1 text-[8px] font-mono font-bold ${
+                          sOom ? 'text-[#F87171]' : 'text-[#60A5FA]'
+                        }`}
+                      >
+                        {build.secondarySkill.manaCost}
+                      </span>
+                    </button>
+                  </>
+                );
+              })()}
 
               <button
                 onClick={() => engineRef.current?.triggerDash()}
@@ -828,13 +882,19 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                     ? 'border-[#34D399]/75 bg-[#11201D] hover:brightness-110'
                     : 'border-[#2D273A] bg-[#14111B]'
                 }`}
-                title="Dash (Spacebar — Invulnerable Evade)"
+                title={`Dash (Spacebar — Invulnerable Evade · ${hud.dashMaxCd}s Cooldown)`}
               >
                 <Wind className="w-4 h-4 text-[#34D399]" />
-                <span className="text-[9px] font-mono text-[#A7F3D0] mt-0.5">
+                <span className="relative z-10 text-[9px] font-mono text-[#A7F3D0] mt-0.5">
                   {hud.dashCdRemaining > 0 ? `${hud.dashCdRemaining}s` : 'Dash'}
                 </span>
-                <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#6EE7B7]">SPC</span>
+                <span className="relative z-10 absolute top-0.5 left-1 text-[8px] font-mono text-[#6EE7B7]">SPC</span>
+                {dashCdRatio > 0.02 && (
+                  <div
+                    className="absolute inset-0 bg-black/60 origin-bottom pointer-events-none"
+                    style={{ transform: `scaleY(${dashCdRatio})` }}
+                  />
+                )}
               </button>
             </div>
 
@@ -847,7 +907,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                   { id: 'skills', label: availableSkillPoints > 0 ? `Skills (${availableSkillPoints})` : 'Skills', key: 'K' },
                   { id: 'passives', label: availablePassivePoints > 0 ? `Passives (${availablePassivePoints})` : 'Passives', key: 'P' },
                   { id: 'gear', label: 'Gear', key: 'I' },
-                  { id: 'forge', label: 'Forge', key: 'C' },
                   { id: 'atlas', label: 'Atlas', key: 'M' },
                   { id: 'coop', label: coopRoom ? `Co-op (${coopRoom.members.length}/4)` : 'Co-op', key: 'O' },
                 ] as { id: Exclude<DrawerPanelId, null>; label: string; key: string }[]
@@ -918,17 +977,20 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           </div>
         </div>
 
-        {/* RIGHT: Sapphire Ward Globe */}
-        <div className="relative w-[86px] h-[86px] rounded-full bg-[#0C1324] border-2 border-[#60A5FA]/75 shadow-2xl overflow-hidden shrink-0">
+        {/* RIGHT: Deep Sapphire Mana Globe */}
+        <div
+          className="relative w-[90px] h-[90px] rounded-full bg-[#091024] border-2 border-[#3B82F6]/85 shadow-2xl overflow-hidden shrink-0"
+          title={`Mana: ${hud.mana}/${hud.maxMana} · Regen: ${build.manaRegen}/s`}
+        >
           <div
-            className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#1E3A8A] via-[#2563EB] to-[#60A5FA] transition-all duration-100"
-            style={{ height: `${wardPct}%` }}
+            className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#172554] via-[#1D4ED8] to-[#3B82F6] transition-all duration-100"
+            style={{ height: `${manaPct}%` }}
           />
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.22),transparent_60%)]" />
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-            <span className="text-[10px] font-semibold text-[#DBEAFE] drop-shadow">WARD</span>
-            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">{hud.ward}</span>
-            <span className="text-[10px] font-mono tabular-nums text-[#BFDBFE]/90 drop-shadow">/{hud.maxWard}</span>
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.22),transparent_60%)] pointer-events-none" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none leading-tight">
+            <span className="text-[9px] font-semibold text-[#DBEAFE] drop-shadow tracking-wide">MANA</span>
+            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">{hud.mana}</span>
+            <span className="text-[9px] font-mono tabular-nums text-[#BFDBFE]/90 drop-shadow">/{hud.maxMana}</span>
           </div>
           <img
             src={originPortrait}

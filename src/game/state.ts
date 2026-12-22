@@ -11,6 +11,7 @@ import {
   INVENTORY_COLS,
   INVENTORY_ROWS,
   normalizeGridItems,
+  normalizeStashTabNames,
   STASH_COLS,
   STASH_ROWS,
 } from './inventoryGrid';
@@ -19,11 +20,27 @@ import { CurrencyId, GameState, OriginId, SkillId, SkillProgress } from './types
 export const SAVE_STORAGE_KEY = 'ashen_reliquary_save_v1';
 
 export function xpRequiredForLevel(level: number): number {
-  return Math.round(140 * Math.pow(1.28, level - 1));
+  const lv = Math.max(1, Math.floor(level));
+  if (lv <= 25) {
+    return Math.round(140 * Math.pow(1.25, lv - 1));
+  }
+  const base25 = 140 * Math.pow(1.25, 24);
+  if (lv <= 65) {
+    return Math.round(base25 * Math.pow(1.135, lv - 25));
+  }
+  const base65 = base25 * Math.pow(1.135, 40);
+  const over = lv - 65;
+  return Math.round(base65 + over * 450000 + Math.pow(over, 1.85) * 18000);
 }
 
 export function skillXpRequired(level: number): number {
-  return Math.round(110 * Math.pow(1.32, level - 1));
+  const lv = Math.max(1, Math.floor(level));
+  if (lv <= 20) {
+    return Math.round(110 * Math.pow(1.30, lv - 1));
+  }
+  const base20 = 110 * Math.pow(1.30, 19);
+  const over = lv - 20;
+  return Math.round(base20 + over * 120000 + Math.pow(over, 1.8) * 14000);
 }
 
 export function createInitialGameState(origin: OriginId = 'vanguard', started = false): GameState {
@@ -117,6 +134,7 @@ export function createInitialGameState(origin: OriginId = 'vanguard', started = 
     },
     inventory: normalizeGridItems([generateDroppedItem(4, 120)], INVENTORY_COLS, INVENTORY_ROWS, false),
     stash: [],
+    stashTabNames: normalizeStashTabNames(),
     equippedSlates: [null, null, null, null],
     slateStash: [starterSlate],
 
@@ -181,6 +199,10 @@ export function loadSavedState(): GameState | null {
     if (!Array.isArray(parsed.stash)) parsed.stash = [];
     parsed.inventory = normalizeGridItems(parsed.inventory || [], INVENTORY_COLS, INVENTORY_ROWS, false);
     parsed.stash = normalizeGridItems(parsed.stash || [], STASH_COLS, STASH_ROWS, true);
+    parsed.stashTabNames = normalizeStashTabNames(parsed.stashTabNames);
+    parsed.level = Math.max(1, Math.floor(parsed.level || 1));
+    parsed.xpToNext = xpRequiredForLevel(parsed.level);
+    if (!Number.isFinite(parsed.xp) || parsed.xp < 0) parsed.xp = 0;
     if (parsed.unlockedCampaignIndex >= CAMPAIGN_ZONES.length) {
       parsed.unlockedCampaignIndex = CAMPAIGN_ZONES.length - 1;
     }

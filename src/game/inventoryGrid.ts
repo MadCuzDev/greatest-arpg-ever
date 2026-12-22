@@ -6,7 +6,14 @@ export const INVENTORY_ROWS = 5;
 export const STASH_COLS = 12;
 export const STASH_ROWS = 12;
 
-export const STASH_TAB_NAMES = ['Vault I', 'Vault II', 'Uniques', 'Crafting'] as const;
+export const STASH_TAB_NAMES = ['1', '2', '3', '4'] as const;
+
+export function normalizeStashTabNames(raw?: string[]): string[] {
+  return STASH_TAB_NAMES.map((fallback, idx) => {
+    const candidate = typeof raw?.[idx] === 'string' ? raw[idx].trim().slice(0, 20) : '';
+    return candidate.length > 0 ? candidate : fallback;
+  });
+}
 
 export interface ItemGridSize {
   w: number;

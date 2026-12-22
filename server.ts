@@ -592,7 +592,7 @@ async function startServer() {
           uid: typeof msg.player?.uid === 'string' ? msg.player.uid.slice(0, 128) : null,
           name: sanitizeText(msg.player?.name, 24, 'Exile'),
           origin,
-          level: clamp(Math.round(Number(msg.player?.level ?? 1)), 1, 100),
+          level: Math.max(1, Math.round(Number(msg.player?.level ?? 1) || 1)),
           x: WORLD_W * 0.5,
           y: WORLD_H - 210,
           facing: -Math.PI * 0.5,
@@ -664,7 +664,7 @@ async function startServer() {
           uid: typeof msg.player?.uid === 'string' ? msg.player.uid.slice(0, 128) : null,
           name: sanitizeText(msg.player?.name, 24, 'Exile'),
           origin,
-          level: clamp(Math.round(Number(msg.player?.level ?? 1)), 1, 100),
+          level: Math.max(1, Math.round(Number(msg.player?.level ?? 1) || 1)),
           x: host ? clamp(host.x - 45, MARGIN, WORLD_W - MARGIN) : 260,
           y: host ? clamp(host.y + 35, MARGIN, WORLD_H - MARGIN) : WORLD_H * 0.5,
           facing: 0,
@@ -724,7 +724,7 @@ async function startServer() {
         member.hp = clamp(Number(msg.hp), 0, member.maxHp);
         member.maxWard = clamp(Number(msg.maxWard), 0, 999999);
         member.ward = clamp(Number(msg.ward), 0, member.maxWard);
-        member.level = clamp(Math.round(Number(msg.level)), 1, 100);
+        member.level = Math.max(1, Math.round(Number(msg.level) || 1));
         member.alive = Boolean(msg.alive);
         if (VALID_SKILLS.has(msg.primarySkillId)) {
           member.primarySkillId = msg.primarySkillId;

@@ -90,6 +90,10 @@ export type StatKey =
   | 'moreDamage'
   | 'attackCastSpeed'
   | 'moreAttackCastSpeed'
+  | 'attackSpeed'
+  | 'castSpeed'
+  | 'moreAttackSpeed'
+  | 'moreCastSpeed'
   | 'critChance'
   | 'flatCritChance'
   | 'critMulti'
@@ -109,6 +113,13 @@ export type StatKey =
   | 'maxLife'
   | 'incLife'
   | 'maxWard'
+  | 'incEnergyShield'
+  | 'maxMana'
+  | 'incMana'
+  | 'manaRegen'
+  | 'incManaRegen'
+  | 'manaLeechPct'
+  | 'reducedManaCost'
   | 'armor'
   | 'evasion'
   | 'fireRes'
@@ -158,7 +169,9 @@ export interface ActiveSkillDef {
   baseDamageType: DamageType;
   baseDamageMin: number;
   baseDamageMax: number;
-  baseCooldown: number; // seconds between casts/attacks at 1.0x speed
+  baseCooldown: number; // Base Attack Time / Base Cast Time in seconds at 1.0x speed
+  baseManaCost: number; // Base Mana cost before support gem multipliers & cost reduction
+  skillCooldown?: number; // Optional true cooldown (attacks & core spells have none)
   baseCritChance: number; // %
   baseAoeRadius: number; // canvas px
   baseProjectiles: number;
@@ -386,12 +399,15 @@ export interface SkillProgress {
 export interface CompiledSkillStats {
   skillId: SkillId;
   name: string;
+  isSpell: boolean;
   damageType: DamageType;
   avgHit: number;
   minHit: number;
   maxHit: number;
   dps: number;
   castsPerSec: number;
+  manaCost: number;
+  hasCooldown: boolean;
   critChance: number; // 0..100
   critMulti: number; // e.g. 220 (%)
   aoeRadius: number;
@@ -423,7 +439,13 @@ export interface BuildSnapshot {
   origin: OriginId;
   level: number;
   maxLife: number;
-  maxWard: number;
+  maxWard: number; // Internal wire/storage key for Energy Shield
+  maxEnergyShield: number;
+  maxMana: number;
+  manaRegen: number;
+  manaLeechPct: number;
+  attackSpeedInc: number;
+  castSpeedInc: number;
   armor: number;
   evasion: number;
   damageReductionPct: number;
@@ -470,7 +492,7 @@ export interface ActiveRunTarget {
 }
 
 export interface FlaskHudState {
-  id: 'life' | 'quicksilver' | 'diamond' | 'granite';
+  id: 'life' | 'mana' | 'quicksilver' | 'diamond' | 'granite';
   key: string;
   name: string;
   charges: number;
@@ -485,8 +507,10 @@ export type MovementMode = 'wasd' | 'mouse';
 export interface CombatHudSnapshot {
   hp: number;
   maxHp: number;
-  ward: number;
-  maxWard: number;
+  ward: number; // Energy Shield current value (wire-compatible key)
+  maxWard: number; // Energy Shield max value (wire-compatible key)
+  mana: number;
+  maxMana: number;
   killsInZone: number;
   killsToBoss: number;
   bossActive: boolean;
@@ -542,6 +566,7 @@ export interface GameState {
   equipment: Partial<Record<EquipSlotKey, GearItem>>;
   inventory: GearItem[];
   stash: GearItem[];
+  stashTabNames?: string[];
   equippedSlates: (DivinitySlate | null)[]; // 4 pedestal slots
   slateStash: DivinitySlate[];
 

@@ -433,7 +433,7 @@ export class FirestoreCoopSession {
       uid: u.uid,
       name: sanitizeText(params.player.name, 40, 'Exile'),
       origin: params.player.origin,
-      level: clamp(Math.round(params.player.level || 1), 1, 100),
+      level: Math.max(1, Math.round(params.player.level || 1)),
       x: WORLD_W * 0.5,
       y: WORLD_H - 210,
       facing: -Math.PI / 2,
@@ -582,7 +582,7 @@ export class FirestoreCoopSession {
       uid: u.uid,
       name: sanitizeText(params.player.name, 40, 'Exile'),
       origin: params.player.origin,
-      level: clamp(Math.round(params.player.level || 1), 1, 100),
+      level: Math.max(1, Math.round(params.player.level || 1)),
       x: WORLD_W * 0.5 + ((existingCount % 3) - 1) * 62,
       y: WORLD_H - 210 + (existingCount % 2) * 30,
       facing: -Math.PI / 2,
@@ -945,7 +945,7 @@ export class FirestoreCoopSession {
       mem.maxHp = clamp(Math.round(pkt.maxHp), 1, 10000000);
       mem.ward = clamp(Math.round(pkt.ward), 0, 10000000);
       mem.maxWard = clamp(Math.round(pkt.maxWard), 0, 10000000);
-      mem.level = clamp(Math.round(pkt.level), 1, 100);
+      mem.level = Math.max(1, Math.round(pkt.level || 1));
       mem.alive = Boolean(pkt.alive);
       mem.primarySkillId = pkt.primarySkillId;
     } else if (pkt.t === 'cast') {
@@ -1083,7 +1083,7 @@ export class FirestoreCoopSession {
     m.maxHp = clamp(Math.round(state.maxHp), 1, 10000000);
     m.ward = clamp(Math.round(state.ward), 0, 10000000);
     m.maxWard = clamp(Math.round(state.maxWard), 0, 10000000);
-    m.level = clamp(Math.round(state.level), 1, 100);
+    m.level = Math.max(1, Math.round(state.level || 1));
     m.alive = Boolean(state.alive);
     m.primarySkillId = state.primarySkillId;
 

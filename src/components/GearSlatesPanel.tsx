@@ -1,10 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Archive,
   ArrowDownUp,
   Filter,
-  Hammer,
-  Lock,
   Shield,
   Sparkles,
   Trash2,
@@ -49,13 +46,9 @@ interface GearSlatesPanelProps {
   state: GameState;
   build: BuildSnapshot;
   flasks: FlaskHudState[];
-  isInSafeHub: boolean;
   onUpdateGearBundle: (updater: (cur: InventoryBundle) => InventoryBundle) => void;
-  onOpenStash?: () => void;
-  onOpenTownPortal?: () => void;
   onSalvageItem: (itemId: string) => void;
   onSalvageFiltered: () => void;
-  onSendToForge: (itemId: string) => void;
   onEquipSlate: (slotIndex: number, slateId: string | null) => void;
   onSalvageSlate: (slateId: string) => void;
   onUpdateLootFilter: (patch: Partial<LootFilterConfig>) => void;
@@ -65,13 +58,9 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
   state,
   build,
   flasks,
-  isInSafeHub,
   onUpdateGearBundle,
-  onOpenStash,
-  onOpenTownPortal,
   onSalvageItem,
   onSalvageFiltered,
-  onSendToForge,
   onEquipSlate,
   onSalvageSlate,
   onUpdateLootFilter,
@@ -377,8 +366,18 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#9E9589]">
+        <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono tabular-nums text-[#9E9589]">
           <Shield className="w-3.5 h-3.5 text-[#D4A853]" />
+          <span className="text-[#7DD3FC]">ES {build.maxEnergyShield}</span>
+          <span>·</span>
+          <span className="text-[#60A5FA]">
+            Mana {build.maxMana} ({build.manaRegen}/s)
+          </span>
+          <span>·</span>
+          <span className="text-[#FDE68A]">Atk +{build.attackSpeedInc}%</span>
+          <span>·</span>
+          <span className="text-[#C084FC]">Cast +{build.castSpeedInc}%</span>
+          <span>·</span>
           <span>Arm {build.armor} ({build.damageReductionPct}%)</span>
           <span>·</span>
           <span>Res {build.fireRes}/{build.coldRes}/{build.lightningRes}%</span>
@@ -399,28 +398,9 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
             onHoverItem={handleHover}
           />
 
-          {/* Middle Action & Stash Access Strip */}
+          {/* Middle Inventory Utility Strip */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
-              {isInSafeHub ? (
-                <button
-                  onClick={() => onOpenStash?.()}
-                  className="px-2.5 py-1.5 rounded bg-[#D4A853] text-[#110F15] hover:bg-[#E5B964] text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>Open Reliquary Stash ({state.stash.length})</span>
-                </button>
-              ) : (
-                <button
-                  onClick={() => onOpenTownPortal?.()}
-                  className="px-2.5 py-1.5 rounded bg-[#161321] border border-[#342C44] text-[#9E9589] hover:border-[#38BDF8] hover:text-[#E0F2FE] text-[11px] flex items-center gap-1.5 whitespace-nowrap"
-                  title="Stash is only accessible in Act Towns and your Hideout"
-                >
-                  <Lock className="w-3 h-3 text-[#38BDF8]" />
-                  <span>Stash in Town / Hideout [T]</span>
-                </button>
-              )}
-
               <button
                 onClick={handleAutoPackGrid}
                 className="px-2.5 py-1.5 rounded bg-[#1A1624] border border-[#332C44] text-[#EDE7DA] hover:border-[#D4A853] text-[11px] flex items-center gap-1 whitespace-nowrap"
@@ -491,13 +471,6 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
                     Equip
                   </button>
                 )}
-                <button
-                  onClick={() => onSendToForge(selectedItem.id)}
-                  className="px-2.5 py-1 text-[11px] rounded bg-[#1E1A2A] border border-[#3B334E] text-[#D4A853] hover:border-[#D4A853] flex items-center gap-1"
-                >
-                  <Hammer className="w-3 h-3" />
-                  <span>Forge</span>
-                </button>
                 {isSelectedInInventory && (
                   <button
                     onClick={() => {

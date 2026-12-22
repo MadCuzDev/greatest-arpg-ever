@@ -67,8 +67,9 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({
   const skillDef = ACTIVE_SKILLS[inspectSkillId];
   const progress = state.skillProgress[inspectSkillId];
   const spentPoints = Object.values(progress.allocatedNodes).reduce((s, r) => s + r, 0);
-  // Root is free (1 pt), then +1 point per skill level up to 20 points
-  const totalSkillPoints = Math.min(20, 1 + progress.level);
+  // Root is free (1 pt), then +1 point per skill level up to the full specialization tree
+  const maxTreePoints = skillDef.tree.reduce((sum, node) => sum + node.maxRank, 0);
+  const totalSkillPoints = Math.min(maxTreePoints, 1 + progress.level);
   const availablePoints = Math.max(0, totalSkillPoints - spentPoints);
 
   const compiled =
@@ -180,7 +181,7 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({
 
         {/* Live Compiled Skill Stats Strip */}
         {compiled && (
-          <div className="grid grid-cols-5 gap-2 pt-2.5 border-t border-[#24202E] text-xs font-mono tabular-nums">
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-2.5 border-t border-[#24202E] text-xs font-mono tabular-nums">
             <div>
               <div className="text-[10px] text-[#8E859A]">Est. DPS</div>
               <div className="text-[#D4A853] font-semibold">{compiled.dps.toLocaleString()}</div>
@@ -194,8 +195,18 @@ export const SkillsPanel: React.FC<SkillsPanelProps> = ({
               <div className="text-[#EDE7DA]">{compiled.critChance}% / {compiled.critMulti}%</div>
             </div>
             <div>
-              <div className="text-[10px] text-[#8E859A]">Rate / AoE</div>
-              <div className="text-[#EDE7DA]">{compiled.castsPerSec}/s · {compiled.aoeRadius}px</div>
+              <div className="text-[10px] text-[#8E859A]">
+                {compiled.isSpell ? 'Cast Rate / AoE' : 'Attack Rate / AoE'}
+              </div>
+              <div className="text-[#EDE7DA]">
+                {compiled.castsPerSec} {compiled.isSpell ? 'CPS' : 'APS'} · {compiled.aoeRadius}px
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-[#8E859A]">Mana / Cooldown</div>
+              <div className="text-[#60A5FA]">
+                {compiled.manaCost} Mana · {compiled.hasCooldown ? 'CD' : 'No CD'}
+              </div>
             </div>
             <div>
               <div className="text-[10px] text-[#8E859A]">Mechanics</div>

@@ -312,7 +312,7 @@ export const CoopPanel: React.FC<CoopPanelProps> = ({
                             <span>
                               Life {m.hp}/{m.maxHp}
                             </span>
-                            {m.maxWard > 0 && <span className="text-[#38BDF8]">Ward {m.ward}/{m.maxWard}</span>}
+                            {m.maxWard > 0 && <span className="text-[#7DD3FC]">ES {m.ward}/{m.maxWard}</span>}
                           </div>
                         </div>
                       </div>

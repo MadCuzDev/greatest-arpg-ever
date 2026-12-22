@@ -324,12 +324,14 @@ export class ArpgCombatEngine {
   private pFacing = -Math.PI * 0.5;
 
   private hp = 150;
-  private ward = 20;
+  private ward = 20; // Energy Shield (wire-compatible property name)
   private wardRegenDelay = 0;
+  private mana = 80;
+  private oomNoticeCd = 0;
   private primaryCd = 0;
   private primaryMaxCd = 0.5;
   private secondaryCd = 0;
-  private secondaryMaxCd = 1.4;
+  private secondaryMaxCd = 0.5;
   private cocInternalCd = 0;
   private swingAnim = 0;
   private walkCycle = 0;
@@ -346,17 +348,18 @@ export class ArpgCombatEngine {
   private bossAbilityBanner = '';
   private bossBannerTimer = 0;
 
-  // Dash / Blink skill (Spacebar)
+  // Dash / Blink skill (Spacebar) — retains movement cooldown
   private dashCd = 0;
   private readonly dashMaxCd = 2.4;
   private dashInvuln = 0;
 
-  // 4 PoE-Style Flasks (Keys 1-4)
+  // 5 PoE-Style Belt Flasks (Keys 1-5)
   private flasks: FlaskHudState[] = [
     { id: 'life', key: '1', name: 'Crimson Life Flask', charges: 60, maxCharges: 60, activeRemaining: 0, duration: 3.0, color: '#DC2626' },
-    { id: 'quicksilver', key: '2', name: 'Quicksilver Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#34D399' },
-    { id: 'diamond', key: '3', name: 'Diamond Sulphur Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#F59E0B' },
-    { id: 'granite', key: '4', name: 'Obsidian Ward Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 4.5, color: '#60A5FA' },
+    { id: 'mana', key: '2', name: 'Sapphire Mana Flask', charges: 60, maxCharges: 60, activeRemaining: 0, duration: 3.5, color: '#2563EB' },
+    { id: 'quicksilver', key: '3', name: 'Quicksilver Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#34D399' },
+    { id: 'diamond', key: '4', name: 'Diamond Sulphur Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#F59E0B' },
+    { id: 'granite', key: '5', name: 'Granite Bastion Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 4.5, color: '#7DD3FC' },
   ];
 
   // Control State
@@ -420,6 +423,7 @@ export class ArpgCombatEngine {
     this.movementMode = movementMode;
     this.hp = build.maxLife;
     this.ward = build.maxWard;
+    this.mana = build.maxMana;
     this.portalsRemaining = run.mode === 'campaign' ? null : run.portalsRemaining ?? 6;
     this.buildDungeonLayout();
     this.spawnDungeonPacks();
@@ -453,6 +457,7 @@ export class ArpgCombatEngine {
         if (code === 'Digit2') this.useFlask(1);
         if (code === 'Digit3') this.useFlask(2);
         if (code === 'Digit4') this.useFlask(3);
+        if (code === 'Digit5') this.useFlask(4);
       }
     } else {
       this.keysDown.delete(code);
@@ -667,9 +672,13 @@ export class ArpgCombatEngine {
       const instantHeal = Math.round(this.build.maxLife * 0.42);
       this.hp = Math.min(this.build.maxLife, this.hp + instantHeal);
       this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: `+${instantHeal} Life`, color: '#4ADE80', isCrit: false, life: 0, maxLife: 0.75 });
+    } else if (fl.id === 'mana') {
+      const instantMana = Math.round(this.build.maxMana * 0.45);
+      this.mana = Math.min(this.build.maxMana, this.mana + instantMana);
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: `+${instantMana} Mana`, color: '#60A5FA', isCrit: false, life: 0, maxLife: 0.75 });
     } else if (fl.id === 'granite') {
       this.ward = Math.max(this.ward, Math.round(this.build.maxWard + this.build.maxLife * 0.22));
-      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: 'Obsidian Ward', color: '#60A5FA', isCrit: false, life: 0, maxLife: 0.75 });
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: 'Energy Shield Surge', color: '#7DD3FC', isCrit: false, life: 0, maxLife: 0.75 });
     } else if (fl.id === 'quicksilver') {
       this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: 'Quicksilver Haste', color: '#34D399', isCrit: false, life: 0, maxLife: 0.75 });
     } else if (fl.id === 'diamond') {
@@ -969,8 +978,9 @@ export class ArpgCombatEngine {
     } else if (inter.kind === 'shrine_restoration') {
       this.hp = this.build.maxLife;
       this.ward = this.build.maxWard;
+      this.mana = this.build.maxMana;
       for (const fl of this.flasks) fl.charges = fl.maxCharges;
-      this.dmgNumbers.push({ x: inter.x, y: inter.y, vy: -38, text: 'Full Life, Ward & Flasks!', color: '#34D399', isCrit: true, life: 0, maxLife: 1.2 });
+      this.dmgNumbers.push({ x: inter.x, y: inter.y, vy: -38, text: 'Full Life, ES, Mana & Flasks!', color: '#34D399', isCrit: true, life: 0, maxLife: 1.2 });
     } else {
       this.dmgNumbers.push({ x: inter.x, y: inter.y, vy: -38, text: 'Opened Reliquary Chest!', color: '#D4A853', isCrit: true, life: 0, maxLife: 1.1 });
     }
@@ -1024,9 +1034,11 @@ export class ArpgCombatEngine {
 
   updateBuild(build: BuildSnapshot) {
     const hpRatio = this.build.maxLife > 0 ? this.hp / this.build.maxLife : 1;
+    const manaRatio = this.build.maxMana > 0 ? this.mana / this.build.maxMana : 1;
     this.build = build;
     this.hp = Math.min(build.maxLife, Math.max(1, Math.round(hpRatio * build.maxLife)));
     this.ward = Math.min(build.maxWard, this.ward);
+    this.mana = Math.min(build.maxMana, Math.max(0, Math.round(manaRatio * build.maxMana)));
   }
 
   setRun(run: ActiveRunTarget) {
@@ -1082,9 +1094,10 @@ export class ArpgCombatEngine {
       this.px = WORLD_W * 0.5;
       this.py = WORLD_H * 0.5 + 110;
       this.pFacing = -Math.PI / 2;
-      // Entering any Town or Hideout always refills Life, Ward & Flasks like Path of Exile!
+      // Entering any Town or Hideout always refills Life, Energy Shield, Mana & Flasks like Path of Exile!
       this.hp = this.build.maxLife;
       this.ward = this.build.maxWard;
+      this.mana = this.build.maxMana;
       for (const f of this.flasks) f.charges = f.maxCharges;
       if (this.run.nextZoneLabel) {
         this.portalOpen = true;
@@ -1105,7 +1118,7 @@ export class ArpgCombatEngine {
         x: this.px,
         y: this.py - 18,
         vy: -28,
-        text: this.run.isHideout ? 'Hideout Sanctuary — Flasks Refilled' : 'Town Sanctuary — Life, Ward & Flasks Refilled',
+        text: this.run.isHideout ? 'Hideout Sanctuary — Flasks & Vitals Refilled' : 'Town Sanctuary — Life, ES, Mana & Flasks Refilled',
         color: '#34D399',
         isCrit: false,
         life: 0,
@@ -1120,6 +1133,7 @@ export class ArpgCombatEngine {
     if (fullHeal) {
       this.hp = this.build.maxLife;
       this.ward = this.build.maxWard;
+      this.mana = this.build.maxMana;
       for (const f of this.flasks) f.charges = f.maxCharges;
     }
     this.buildDungeonLayout();
@@ -1634,9 +1648,9 @@ export class ArpgCombatEngine {
   }
 
   private getEffectiveBuffs() {
-    const quick = this.flasks[1].activeRemaining > 0;
-    const diamond = this.flasks[2].activeRemaining > 0;
-    const granite = this.flasks[3].activeRemaining > 0;
+    const quick = (this.flasks.find((f) => f.id === 'quicksilver')?.activeRemaining ?? 0) > 0;
+    const diamond = (this.flasks.find((f) => f.id === 'diamond')?.activeRemaining ?? 0) > 0;
+    const granite = (this.flasks.find((f) => f.id === 'granite')?.activeRemaining ?? 0) > 0;
     const frenzy = this.frenzyShrineTimer > 0;
     return {
       moveSpeedMult: (quick ? 1.45 : 1) * (frenzy ? 1.25 : 1),
@@ -1647,11 +1661,35 @@ export class ArpgCombatEngine {
     };
   }
 
+  private trySpendMana(cost: number): boolean {
+    if (cost <= 0) return true;
+    if (this.mana < cost) {
+      if (this.oomNoticeCd <= 0) {
+        this.oomNoticeCd = 0.9;
+        this.dmgNumbers.push({
+          x: this.px,
+          y: this.py - 16,
+          vy: -32,
+          text: 'Not enough Mana',
+          color: '#60A5FA',
+          isCrit: false,
+          life: 0,
+          maxLife: 0.75,
+        });
+      }
+      return false;
+    }
+    this.mana = Math.max(0, this.mana - cost);
+    return true;
+  }
+
   private tryCastPrimary(targetX: number, targetY: number) {
     if (this.run.isTown || this.primaryCd > 0) return;
     const pSkill = this.build.primarySkill;
+    if (!this.trySpendMana(pSkill.manaCost)) return;
     const buffs = this.getEffectiveBuffs();
-    this.primaryMaxCd = 1 / Math.max(0.25, pSkill.castsPerSec * buffs.speedMult);
+    // PoE-style Attack/Cast Time pacing (no ability cooldown)
+    this.primaryMaxCd = 1 / Math.max(0.3, pSkill.castsPerSec * buffs.speedMult);
     this.primaryCd = this.primaryMaxCd;
     this.swingAnim = 1;
     this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
@@ -1682,10 +1720,12 @@ export class ArpgCombatEngine {
   private tryCastSecondary(targetX: number, targetY: number) {
     if (this.run.isTown || this.secondaryCd > 0) return;
     const sSkill = this.build.secondarySkill;
+    if (!this.trySpendMana(sSkill.manaCost)) return;
     const buffs = this.getEffectiveBuffs();
-    this.secondaryMaxCd = Math.max(0.65, (1 / Math.max(0.25, sSkill.castsPerSec * buffs.speedMult)) * 1.35);
+    // PoE-style Attack/Cast Time pacing (no cooldown on standard attacks/spells)
+    this.secondaryMaxCd = 1 / Math.max(0.3, sSkill.castsPerSec * buffs.speedMult);
     this.secondaryCd = this.secondaryMaxCd;
-    this.swingAnim = 0.8;
+    this.swingAnim = 0.85;
     this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
     this.executeSkill(sSkill, targetX, targetY, false);
     this.coopBridge?.onLocalCast({
@@ -1700,6 +1740,15 @@ export class ArpgCombatEngine {
       chains: sSkill.chain,
       pierce: sSkill.pierce,
     });
+
+    if (sSkill.doubleCastChance > 0 && Math.random() * 100 < sSkill.doubleCastChance) {
+      this.pendingEchoes.push({
+        delay: 0.1,
+        skill: sSkill,
+        targetX,
+        targetY,
+      });
+    }
   }
 
   step(rawDt: number) {
@@ -1709,6 +1758,7 @@ export class ArpgCombatEngine {
     this.hudTimer += dt;
     this.primaryCd = Math.max(0, this.primaryCd - dt);
     this.secondaryCd = Math.max(0, this.secondaryCd - dt);
+    this.oomNoticeCd = Math.max(0, this.oomNoticeCd - dt);
     this.cocInternalCd = Math.max(0, this.cocInternalCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.dashInvuln = Math.max(0, this.dashInvuln - dt);
@@ -1723,12 +1773,17 @@ export class ArpgCombatEngine {
         fl.activeRemaining = Math.max(0, fl.activeRemaining - dt);
         if (fl.id === 'life') {
           this.hp = Math.min(this.build.maxLife, this.hp + this.build.maxLife * 0.18 * dt);
+        } else if (fl.id === 'mana') {
+          this.mana = Math.min(this.build.maxMana, this.mana + this.build.maxMana * 0.22 * dt);
         }
       }
     }
 
     if (this.hp < this.build.maxLife) {
       this.hp = Math.min(this.build.maxLife, this.hp + this.build.lifeRegen * dt);
+    }
+    if (this.mana < this.build.maxMana) {
+      this.mana = Math.min(this.build.maxMana, this.mana + this.build.manaRegen * dt);
     }
     if (this.wardRegenDelay <= 0 && this.ward < this.build.maxWard) {
       this.ward = Math.min(this.build.maxWard, this.ward + (this.build.maxWard * 0.35 + 14) * dt);
@@ -1870,6 +1925,8 @@ export class ArpgCombatEngine {
         maxHp: this.build.maxLife,
         ward: Math.round(this.ward),
         maxWard: this.build.maxWard,
+        mana: Math.round(this.mana),
+        maxMana: this.build.maxMana,
         killsInZone: Math.min(this.killsInZone, this.run.killsToBoss),
         killsToBoss: this.run.killsToBoss,
         bossActive: Boolean(liveBoss),
@@ -1888,8 +1945,8 @@ export class ArpgCombatEngine {
         exileAction: this.exileAction,
         dashCdRemaining: Number(this.dashCd.toFixed(1)),
         dashMaxCd: this.dashMaxCd,
-        primaryCdRatio: this.primaryMaxCd > 0 ? Math.min(1, this.primaryCd / this.primaryMaxCd) : 0,
-        secondaryCdRatio: this.secondaryMaxCd > 0 ? Math.min(1, this.secondaryCd / this.secondaryMaxCd) : 0,
+        primaryCdRatio: 0,
+        secondaryCdRatio: 0,
         flasks: this.flasks.map((f) => ({ ...f })),
         groundLootCount: this.lootBeams.length,
         autoPilot: this.autoPilot,
@@ -2041,11 +2098,18 @@ export class ArpgCombatEngine {
     const buffs = this.getEffectiveBuffs();
     const moveSpd = 195 * (this.build.moveSpeed / 100) * buffs.moveSpeedMult;
 
-    if (this.hp < this.build.maxLife * 0.55 && this.flasks[0].charges >= 20 && this.flasks[0].activeRemaining <= 0) {
-      this.useFlask(0);
+    const lifeIdx = this.flasks.findIndex((f) => f.id === 'life');
+    if (lifeIdx >= 0 && this.hp < this.build.maxLife * 0.55 && this.flasks[lifeIdx].charges >= 20 && this.flasks[lifeIdx].activeRemaining <= 0) {
+      this.useFlask(lifeIdx);
     }
-    if (this.bossSpawned && this.flasks[2].charges >= 20 && this.flasks[2].activeRemaining <= 0) {
-      this.useFlask(2);
+    const manaIdx = this.flasks.findIndex((f) => f.id === 'mana');
+    const manaFloor = Math.max(this.build.primarySkill.manaCost * 2, this.build.maxMana * 0.35);
+    if (manaIdx >= 0 && this.mana < manaFloor && this.flasks[manaIdx].charges >= 20 && this.flasks[manaIdx].activeRemaining <= 0) {
+      this.useFlask(manaIdx);
+    }
+    const diamondIdx = this.flasks.findIndex((f) => f.id === 'diamond');
+    if (this.bossSpawned && diamondIdx >= 0 && this.flasks[diamondIdx].charges >= 20 && this.flasks[diamondIdx].activeRemaining <= 0) {
+      this.useFlask(diamondIdx);
     }
 
     for (const tg of this.telegraphs) {
@@ -2299,6 +2363,10 @@ export class ArpgCombatEngine {
     if (skill.lifeLeechPct > 0) {
       const heal = Math.min(this.build.maxLife * 0.08, finalDmg * (skill.lifeLeechPct / 100));
       this.hp = Math.min(this.build.maxLife, this.hp + heal);
+    }
+    if (this.build.manaLeechPct > 0) {
+      const manaGain = Math.min(this.build.maxMana * 0.08, finalDmg * (this.build.manaLeechPct / 100));
+      this.mana = Math.min(this.build.maxMana, this.mana + manaGain);
     }
 
     const ailScale = skill.ailmentEffect / 100;
@@ -3024,6 +3092,7 @@ export class ArpgCombatEngine {
       this.deaths += 1;
       this.hp = this.build.maxLife;
       this.ward = this.build.maxWard;
+      this.mana = this.build.maxMana;
       this.px = WORLD_W * 0.5;
       this.py = WORLD_H - 210;
       this.moveTarget = null;

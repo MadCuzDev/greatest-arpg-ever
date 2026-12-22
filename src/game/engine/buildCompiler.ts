@@ -22,9 +22,12 @@ function addStats(target: StatBag, source?: StatBag, mult = 1) {
 
 export function compileBuild(state: GameState): BuildSnapshot {
   const originDef = ORIGINS[state.origin];
+  const baseOriginMana = (originDef.baseStats as { mana?: number }).mana ?? 75;
   const globalStats: StatBag = {
     maxLife: originDef.baseStats.life + (state.level - 1) * 14,
     maxWard: originDef.baseStats.ward + (state.level - 1) * 4,
+    maxMana: baseOriginMana + (state.level - 1) * 7,
+    manaRegen: 4.5 + state.level * 0.35,
     armor: originDef.baseStats.armor + (state.level - 1) * 5,
     evasion: originDef.baseStats.evasion + (state.level - 1) * 5,
     critMulti: 150,
@@ -39,6 +42,8 @@ export function compileBuild(state: GameState): BuildSnapshot {
   // Track multiplicative 'more' buckets separately for authentic PoE math!
   const globalMoreDmg: number[] = [];
   const globalMoreSpd: number[] = [];
+  const globalMoreAtkSpd: number[] = [];
+  const globalMoreCastSpd: number[] = [];
   const globalMoreAoe: number[] = [];
   const keystones: string[] = [];
 
@@ -51,6 +56,10 @@ export function compileBuild(state: GameState): BuildSnapshot {
         globalMoreDmg.push(val * mult);
       } else if (k === 'moreAttackCastSpeed') {
         globalMoreSpd.push(val * mult);
+      } else if (k === 'moreAttackSpeed') {
+        globalMoreAtkSpd.push(val * mult);
+      } else if (k === 'moreCastSpeed') {
+        globalMoreCastSpd.push(val * mult);
       } else if (k === 'moreAoeRadius') {
         globalMoreAoe.push(val * mult);
       } else {
@@ -95,10 +104,24 @@ export function compileBuild(state: GameState): BuildSnapshot {
     absorbBag(slate.stats);
   }
 
-  // Compile Character Defenses
+  // Compile Character Defenses & Resources
   const incLife = 1 + Math.max(-0.5, (globalStats.incLife || 0) / 100);
   const maxLife = Math.max(80, Math.round((globalStats.maxLife || 120) * incLife));
-  const maxWard = Math.max(0, Math.round(globalStats.maxWard || 0));
+  const incEs = 1 + Math.max(-0.5, (globalStats.incEnergyShield || 0) / 100);
+  const maxWard = Math.max(0, Math.round((globalStats.maxWard || 0) * incEs));
+  const maxEnergyShield = maxWard;
+  const incMana = 1 + Math.max(-0.5, (globalStats.incMana || 0) / 100);
+  const maxMana = Math.max(40, Math.round((globalStats.maxMana || 70) * incMana));
+  const incManaRegen = 1 + Math.max(-0.5, (globalStats.incManaRegen || 0) / 100);
+  // PoE-style base natural % Mana Regen (4.5% of max mana/sec) + flat Mana Regen, scaled by % Increased Mana Regen
+  const manaRegen = Number(
+    Math.max(2, (maxMana * 0.045 + (globalStats.manaRegen || 0)) * incManaRegen).toFixed(1)
+  );
+  const manaLeechPct = Number(Math.max(0, globalStats.manaLeechPct || 0).toFixed(1));
+
+  const attackSpeedInc = Math.round((globalStats.attackSpeed || 0) + (globalStats.attackCastSpeed || 0));
+  const castSpeedInc = Math.round((globalStats.castSpeed || 0) + (globalStats.attackCastSpeed || 0));
+
   const armor = Math.max(0, Math.round(globalStats.armor || 0));
   const evasion = Math.max(0, Math.round(globalStats.evasion || 0));
   const damageReductionPct = Math.min(78, Math.round((armor / (armor + 420 + state.level * 20)) * 100));
@@ -112,9 +135,12 @@ export function compileBuild(state: GameState): BuildSnapshot {
   const compileSkill = (skillId: SkillId): CompiledSkillStats => {
     const def = ACTIVE_SKILLS[skillId];
     const prog = state.skillProgress[skillId];
+    const isSpell = def.tags.includes('spell');
     const localStats: StatBag = { ...globalStats };
     const localMoreDmg = [...globalMoreDmg];
     const localMoreSpd = [...globalMoreSpd];
+    const localMoreAtkSpd = [...globalMoreAtkSpd];
+    const localMoreCastSpd = [...globalMoreCastSpd];
     const localMoreAoe = [...globalMoreAoe];
 
     const absorbLocal = (bag?: StatBag, mult = 1) => {
@@ -124,6 +150,8 @@ export function compileBuild(state: GameState): BuildSnapshot {
         if (typeof val !== 'number') continue;
         if (k === 'moreDamage') localMoreDmg.push(val * mult);
         else if (k === 'moreAttackCastSpeed') localMoreSpd.push(val * mult);
+        else if (k === 'moreAttackSpeed') localMoreAtkSpd.push(val * mult);
+        else if (k === 'moreCastSpeed') localMoreCastSpd.push(val * mult);
         else if (k === 'moreAoeRadius') localMoreAoe.push(val * mult);
         else localStats[k] = (localStats[k] || 0) + val * mult;
       }
@@ -137,17 +165,28 @@ export function compileBuild(state: GameState): BuildSnapshot {
       }
     }
 
-    // Linked Support Gems
+    // Linked Support Gems (also scale skill Mana Cost like Path of Exile!)
     const supports = prog?.supports || [];
+    let supportManaMult = 1;
     for (const gemId of supports) {
       if (!gemId) continue;
       const gem = SUPPORT_GEMS[gemId];
-      if (gem) absorbLocal(gem.stats);
+      if (gem) {
+        absorbLocal(gem.stats);
+        if (gem.manaMultiplier > 1) {
+          // Gentle PoE-style compounding so 5-links feel meaningful yet playable
+          supportManaMult *= 1 + (gem.manaMultiplier - 1) * 0.65;
+        }
+      }
     }
+    supportManaMult = Math.min(2.4, supportManaMult);
 
-    // Skill level scaling (each level adds 14% compound base damage)
+    // Skill level scaling (compound 14% per level up to 25, then smooth +10% additive per uncapped level)
     const effectiveSkillLevel = Math.max(1, (prog?.level || 1) + Math.round(localStats.skillLevelAll || 0));
-    const levelScale = Math.pow(1.14, effectiveSkillLevel - 1);
+    const levelScale =
+      effectiveSkillLevel <= 25
+        ? Math.pow(1.14, effectiveSkillLevel - 1)
+        : Math.pow(1.14, 24) * (1 + (effectiveSkillLevel - 25) * 0.1);
 
     // Determine effective damage type (supports Void/Chaos conversion keystones!)
     let damageType: DamageType = def.baseDamageType;
@@ -199,11 +238,22 @@ export function compileBuild(state: GameState): BuildSnapshot {
     const critMulti = Math.max(110, localStats.critMulti || 150);
     const critFactor = 1 + (critChance / 100) * (critMulti / 100 - 1);
 
-    // Attack / Cast Speed Math
+    // Separate PoE Attack Speed vs Cast Speed Math (hybrid attackCastSpeed applies to both)
     let speedMore = 1;
     for (const m of localMoreSpd) speedMore *= Math.max(0.4, 1 + m / 100);
-    const speedInc = Math.max(0.5, 1 + (localStats.attackCastSpeed || 0) / 100);
-    const castsPerSec = Math.min(7.5, (1 / def.baseCooldown) * speedInc * speedMore);
+    for (const m of isSpell ? localMoreCastSpd : localMoreAtkSpd) {
+      speedMore *= Math.max(0.4, 1 + m / 100);
+    }
+    const specificSpeedInc = isSpell ? localStats.castSpeed || 0 : localStats.attackSpeed || 0;
+    const speedInc = Math.max(0.5, 1 + ((localStats.attackCastSpeed || 0) + specificSpeedInc) / 100);
+    const castsPerSec = Math.min(9.5, (1 / def.baseCooldown) * speedInc * speedMore);
+
+    // Mana Cost Math
+    const reducedCostPct = Math.min(75, Math.max(0, localStats.reducedManaCost || 0));
+    const manaCost = Math.max(
+      1,
+      Math.round((def.baseManaCost || 8) * supportManaMult * (1 - reducedCostPct / 100))
+    );
 
     // AoE Radius Math
     let aoeMore = 1;
@@ -239,12 +289,15 @@ export function compileBuild(state: GameState): BuildSnapshot {
     return {
       skillId,
       name: def.name,
+      isSpell,
       damageType,
       avgHit,
       minHit,
       maxHit,
       dps,
       castsPerSec: Number(castsPerSec.toFixed(2)),
+      manaCost,
+      hasCooldown: Boolean(def.skillCooldown && def.skillCooldown > 0),
       critChance: Number(critChance.toFixed(1)),
       critMulti: Math.round(critMulti),
       aoeRadius,
@@ -281,6 +334,12 @@ export function compileBuild(state: GameState): BuildSnapshot {
     level: state.level,
     maxLife,
     maxWard,
+    maxEnergyShield,
+    maxMana,
+    manaRegen,
+    manaLeechPct,
+    attackSpeedInc,
+    castSpeedInc,
     armor,
     evasion,
     damageReductionPct,

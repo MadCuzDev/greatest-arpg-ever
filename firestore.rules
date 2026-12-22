@@ -77,7 +77,6 @@ service cloud.firestore {
         && data.origin in ['vanguard', 'shadow', 'occultist']
         && data.level is number
         && data.level >= 1
-        && data.level <= 100
         && data.highestAtlasTier is number
         && data.highestAtlasTier >= 0
         && data.highestAtlasTier <= 16
@@ -139,7 +138,6 @@ service cloud.firestore {
         && data.hostOrigin in ['vanguard', 'shadow', 'occultist']
         && data.hostLevel is number
         && data.hostLevel >= 1
-        && data.hostLevel <= 100
         && data.zoneName is string
         && data.zoneName.size() >= 1
         && data.zoneName.size() <= 80
@@ -329,7 +327,6 @@ service cloud.firestore {
         && data.origin in ['vanguard', 'shadow', 'occultist']
         && data.level is number
         && data.level >= 1
-        && data.level <= 100
         && data.x is number
         && data.x >= -200
         && data.x <= 3000
