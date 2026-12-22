@@ -1,10 +1,31 @@
-import React, { useEffect, useRef } from 'react';
-import { Pause, Play, Volume2, VolumeX, Skull, Bot, Hand, Zap, Wind } from 'lucide-react';
-import { ActiveRunTarget, BuildSnapshot, CombatHudSnapshot, DropLogEntry } from '../game/types';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Pause,
+  Play,
+  Volume2,
+  VolumeX,
+  Skull,
+  Bot,
+  Hand,
+  Zap,
+  Wind,
+  Settings,
+  Users,
+  Crown,
+  Send,
+  Flame,
+  Snowflake,
+  Hammer,
+} from 'lucide-react';
+import { ActiveRunTarget, BuildSnapshot, CombatHudSnapshot, DropLogEntry, MovementMode } from '../game/types';
+import { CoopChatMessage, CoopRoomSnapshot } from '../game/coopTypes';
+import { ACT_BOSS_META } from '../game/data/atlas';
+import { ORIGINS } from '../game/data/passiveWeb';
 import { ArpgCombatEngine, CombatEvents } from '../game/engine/combatEngine';
+import { IsometricThreeRenderer } from '../game/engine/isometricRenderer';
 import { arpgAudio } from '../game/engine/audio';
 
-export type DrawerPanelId = 'skills' | 'passives' | 'gear' | 'forge' | 'atlas' | null;
+export type DrawerPanelId = 'skills' | 'passives' | 'gear' | 'forge' | 'atlas' | 'coop' | null;
 
 interface ArenaCanvasProps {
   build: BuildSnapshot;
@@ -20,17 +41,23 @@ interface ArenaCanvasProps {
   paused: boolean;
   speedMultiplier: 1 | 2;
   muted: boolean;
+  movementMode: MovementMode;
   activeDrawer: DrawerPanelId;
+  escapeMenuOpen: boolean;
   availableSkillPoints: number;
   availablePassivePoints: number;
   onToggleDrawer: (panel: Exclude<DrawerPanelId, null>) => void;
-  onCloseDrawer: () => void;
+  onEscapeKey: () => void;
+  onOpenEscapeMenu: () => void;
   onTogglePause: () => void;
   onToggleSpeed: () => void;
   onToggleMute: () => void;
-  onOpenSaveModal: () => void;
   onEngineReady: (engine: ArpgCombatEngine) => void;
   combatEvents: CombatEvents;
+  coopRoom: CoopRoomSnapshot | null;
+  localClientId: string | null;
+  chatMessages: CoopChatMessage[];
+  onSendChat: (text: string) => void;
 }
 
 export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
@@ -47,71 +74,130 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   paused,
   speedMultiplier,
   muted,
+  movementMode,
   activeDrawer,
+  escapeMenuOpen,
   availableSkillPoints,
   availablePassivePoints,
   onToggleDrawer,
-  onCloseDrawer,
+  onEscapeKey,
+  onOpenEscapeMenu,
   onTogglePause,
   onToggleSpeed,
   onToggleMute,
-  onOpenSaveModal,
   onEngineReady,
   combatEvents,
+  coopRoom,
+  localClientId,
+  chatMessages,
+  onSendChat,
 }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const webglMountRef = useRef<HTMLDivElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<ArpgCombatEngine | null>(null);
+  const isoRef = useRef<IsometricThreeRenderer | null>(null);
   const eventsRef = useRef<CombatEvents>(combatEvents);
   eventsRef.current = combatEvents;
 
-  const drawerRef = useRef<DrawerPanelId>(activeDrawer);
-  drawerRef.current = activeDrawer;
+  const escapeRef = useRef<boolean>(escapeMenuOpen);
+  escapeRef.current = escapeMenuOpen;
+  const onEscapeRef = useRef(onEscapeKey);
+  onEscapeRef.current = onEscapeKey;
 
+  const [hoverInteractive, setHoverInteractive] = useState(false);
+  const [quickChat, setQuickChat] = useState('');
+
+  // Initialize Three.js Isometric 3D Renderer + ARPG Simulation once in isolated ref container
   useEffect(() => {
+    const mountEl = webglMountRef.current;
+    if (!mountEl) return;
+
     const proxyEvents: CombatEvents = {
       onMonsterKilled: (info) => eventsRef.current.onMonsterKilled(info),
       onZoneCleared: (run) => eventsRef.current.onZoneCleared(run),
+      onEnterPortal: (run) => eventsRef.current.onEnterPortal?.(run),
+      onMapPortalsExhausted: (run) => eventsRef.current.onMapPortalsExhausted?.(run),
+      onInteractableOpened: (info) => eventsRef.current.onInteractableOpened?.(info),
       onHudUpdate: (snapshot) => eventsRef.current.onHudUpdate(snapshot),
     };
-    const eng = new ArpgCombatEngine(build, activeRun, proxyEvents);
+
+    const eng = new ArpgCombatEngine(build, activeRun, proxyEvents, movementMode);
     engineRef.current = eng;
     onEngineReady(eng);
 
-    let rafId = 0;
+    const iso = new IsometricThreeRenderer(mountEl);
+    isoRef.current = iso;
+
+    let frameId = 0;
+    let disposed = false;
     let lastTime = performance.now();
 
-    const loop = (now: number) => {
-      const dt = (now - lastTime) / 1000;
-      lastTime = now;
-      eng.step(dt);
-
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const cssW = Math.max(320, rect.width);
-        const cssH = Math.max(240, rect.height);
-        const targetW = Math.round(cssW * dpr);
-        const targetH = Math.round(cssH * dpr);
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
+    const afterDraw = (cb: () => void) => {
+      const gl = iso.renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) return;
+        const st = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (st === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
         }
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          eng.render(ctx, cssW, cssH);
-        }
-      }
-      rafId = requestAnimationFrame(loop);
+      };
+      frameId = window.setTimeout(poll, 5);
     };
 
-    rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafId);
+    const tick = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      eng.step(dt);
+
+      const rect = mountEl.getBoundingClientRect();
+      const cssW = Math.max(320, Math.round(rect.width));
+      const cssH = Math.max(240, Math.round(rect.height));
+      iso.resize(cssW, cssH);
+
+      let overlayCtx: CanvasRenderingContext2D | null = null;
+      const ov = overlayCanvasRef.current;
+      if (ov) {
+        const dpr = iso.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+        const targetW = Math.round(cssW * dpr);
+        const targetH = Math.round(cssH * dpr);
+        if (ov.width !== targetW || ov.height !== targetH) {
+          ov.width = targetW;
+          ov.height = targetH;
+        }
+        overlayCtx = ov.getContext('2d');
+        if (overlayCtx) overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      iso.renderFrame(eng.getRenderSnapshot(), dt, overlayCtx);
+
+      if (iso.isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    frameId = requestAnimationFrame(tick);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      iso.dispose();
+      isoRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Global PoE Keyboard Controls (WASD, Q/E, Space Dash, 1-4 Flasks, S/P/I/C/M/Esc Menus)
+  // Global ARPG Keyboard Bindings
   useEffect(() => {
     const isTypingTarget = (target: EventTarget | null) => {
       const el = target as HTMLElement | null;
@@ -121,11 +207,15 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
 
-      // Menu hotkeys (classic PoE bindings!)
       if (e.code === 'Escape') {
-        if (drawerRef.current) onCloseDrawer();
+        e.preventDefault();
+        onEscapeRef.current();
         return;
       }
+
+      // Block gameplay hotkeys while Escape Pause Menu is open
+      if (escapeRef.current) return;
+
       if (e.code === 'KeyP') {
         e.preventDefault();
         onToggleDrawer('passives');
@@ -149,6 +239,11 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
       if (e.code === 'KeyM') {
         e.preventDefault();
         onToggleDrawer('atlas');
+        return;
+      }
+      if (e.code === 'KeyO') {
+        e.preventDefault();
+        onToggleDrawer('coop');
         return;
       }
       if (e.code === 'Tab') {
@@ -176,7 +271,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [onCloseDrawer, onToggleDrawer]);
+  }, [onToggleDrawer]);
 
   useEffect(() => {
     engineRef.current?.updateBuild(build);
@@ -189,14 +284,19 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   }, [runSignature]);
 
   useEffect(() => {
-    engineRef.current?.setControls(paused, speedMultiplier);
-  }, [paused, speedMultiplier]);
+    // Keep simulation live in Online Co-op so allies stay synchronized
+    engineRef.current?.setControls(!coopRoom && (paused || escapeMenuOpen), speedMultiplier);
+  }, [paused, escapeMenuOpen, speedMultiplier, coopRoom]);
+
+  useEffect(() => {
+    engineRef.current?.setMovementMode(movementMode);
+  }, [movementMode]);
 
   useEffect(() => {
     arpgAudio.setMuted(muted);
   }, [muted]);
 
-  const getLocalCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const getLocalCoords = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
@@ -209,26 +309,56 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
   return (
     <div className="relative w-full h-full bg-[#0B0A0D] overflow-hidden select-none">
-      {/* FULL-SCREEN INTERACTIVE ARPG CANVAS */}
-      <canvas
-        ref={canvasRef}
+      {/* FULL-SCREEN INTERACTIVE 3D ISOMETRIC VIEWPORT */}
+      <div
+        className={`relative w-full h-full ${hoverInteractive ? 'cursor-pointer' : 'cursor-crosshair'}`}
         onMouseMove={(e) => {
+          const iso = isoRef.current;
+          const eng = engineRef.current;
+          if (!iso || !eng) return;
           const { x, y } = getLocalCoords(e);
-          engineRef.current?.setPointerPosition(x, y);
+          const { wx, wy } = iso.screenToWorld(x, y);
+          eng.setMouseWorld(wx, wy);
+          const hitLabel = iso.pickScreenLabel(x, y);
+          setHoverInteractive(Boolean(hitLabel));
         }}
         onMouseDown={(e) => {
+          const iso = isoRef.current;
+          const eng = engineRef.current;
+          if (!iso || !eng || escapeMenuOpen) return;
           const { x, y } = getLocalCoords(e);
-          engineRef.current?.handleMouseDown(e.button, x, y, e.shiftKey);
+          const { wx, wy } = iso.screenToWorld(x, y);
+          const hit = iso.pickScreenLabel(x, y);
+          eng.handleWorldMouseDown(
+            e.button,
+            wx,
+            wy,
+            e.shiftKey,
+            hit?.kind === 'loot' ? hit.id : null,
+            hit?.kind === 'interactable' ? hit.id : null,
+            hit?.kind === 'portal'
+          );
         }}
         onMouseUp={(e) => engineRef.current?.handleMouseUp(e.button)}
-        onMouseLeave={() => engineRef.current?.handleMouseUp(0)}
+        onMouseLeave={() => {
+          engineRef.current?.handleMouseUp(0);
+          setHoverInteractive(false);
+        }}
         onContextMenu={(e) => e.preventDefault()}
-        className="w-full h-full block cursor-crosshair"
-      />
+      >
+        {/* Dedicated empty WebGL mount container */}
+        <div ref={webglMountRef} className="w-full h-full" />
 
-      {/* TOP-LEFT: Zone Title, Boss Progress & Live Control Hints */}
+        {/* Projected 2D HUD Layer (Damage numbers, HP bars, Clickable Loot/Interactable Tags, Minimap) */}
+        <canvas
+          ref={overlayCanvasRef}
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        />
+      </div>
+
+      {/* TOP-LEFT: Zone Title, Boss Progress & Recent Drops */}
       <div className="absolute top-3.5 left-4 pointer-events-none space-y-2 max-w-sm">
-        <div className="bg-[#0E0C14]/82 border border-[#2F293D] rounded-md px-3.5 py-2 backdrop-blur-xs">
+        <div className="bg-[#0E0C14]/92 border border-[#2F293D] rounded-md px-3.5 py-2">
           <div className="flex items-center gap-2">
             <h2 className="font-display text-sm font-bold text-[#F5E6C8]">{activeRun.name}</h2>
             <span className="text-[11px] font-mono text-[#D4A853]">Lv {activeRun.areaLevel}</span>
@@ -239,6 +369,14 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
             <span>IIR +{activeRun.iir + build.itemRarity}%</span>
             <span>·</span>
             <span>DPS {hud.liveDps.toLocaleString()}</span>
+            {hud.portalsRemaining !== null && (
+              <>
+                <span>·</span>
+                <span className={hud.portalsRemaining <= 2 ? 'text-[#F87171] font-semibold' : 'text-[#38BDF8]'}>
+                  {hud.portalsRemaining}/6 Portals
+                </span>
+              </>
+            )}
           </div>
           <div className="mt-1.5 flex items-center gap-2">
             <div className="flex-1 h-1.5 bg-[#221D16] rounded-xs overflow-hidden">
@@ -250,13 +388,12 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           </div>
         </div>
 
-        {/* Floating Recent Drops Feed */}
         {recentDrops.length > 0 && (
           <div className="space-y-1">
             {recentDrops.slice(0, 3).map((d) => (
               <div
                 key={d.id}
-                className={`inline-block mr-2 px-2 py-0.5 rounded bg-[#0E0C13]/75 border border-[#2B2636] text-[11px] ${
+                className={`inline-block mr-2 px-2 py-0.5 rounded bg-[#0E0C13]/88 border border-[#2B2636] text-[11px] ${
                   d.rarity === 'unique' || d.rarity === 'legendary'
                     ? 'text-[#F59E0B] font-semibold'
                     : d.rarity === 'exalted'
@@ -273,41 +410,193 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
             ))}
           </div>
         )}
+
+        {/* POEXILE-STYLE CO-OP PARTY SIDEBAR & COMPACT LIVE CHAT */}
+        {coopRoom && (
+          <div className="pointer-events-auto w-[248px] bg-[#0E0C15]/92 border border-[#32435C] rounded-md p-2.5 space-y-2 shadow-xl">
+            <div className="flex items-center justify-between gap-2 border-b border-[#232033] pb-1.5">
+              <button
+                onClick={() => onToggleDrawer('coop')}
+                className="flex items-center gap-1.5 text-[11px] font-semibold text-[#38BDF8] hover:text-[#7DD3FC]"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Party {coopRoom.members.length}/4</span>
+              </button>
+              <span className="text-[10px] font-mono text-[#D4A853]">
+                {coopRoom.roomCode} · +{coopRoom.partyLootBonusPct}% Loot
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              {coopRoom.members.map((m) => {
+                const meta = ORIGINS[m.origin] || ORIGINS.vanguard;
+                const mHpPct = Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100));
+                const mWardPct = m.maxWard > 0 ? Math.max(0, Math.min(100, (m.ward / m.maxWard) * 100)) : 0;
+                const isSelf = m.clientId === localClientId;
+                return (
+                  <div key={m.clientId} className="flex items-center gap-2">
+                    <img
+                      src={meta.portrait}
+                      alt={meta.name}
+                      referrerPolicy="no-referrer"
+                      className="w-7 h-7 rounded object-cover border shrink-0"
+                      style={{ borderColor: m.color }}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-semibold text-[#F5E6C8] truncate flex items-center gap-1">
+                          {m.isHost && <Crown className="w-2.5 h-2.5 text-[#D4A853] shrink-0" />}
+                          {m.name}
+                          {isSelf ? ' (You)' : ''}
+                        </span>
+                        <span className="font-mono text-[#9E9589]">Lv {m.level}</span>
+                      </div>
+                      <div className="h-1.5 bg-[#1B1622] rounded-xs overflow-hidden relative mt-0.5">
+                        <div className="h-full bg-[#DC2626]" style={{ width: `${mHpPct}%` }} />
+                        {mWardPct > 0 && (
+                          <div className="absolute top-0 left-0 h-[2px] bg-[#38BDF8]" style={{ width: `${mWardPct}%` }} />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Compact Live Party Chat */}
+            <div className="pt-1.5 border-t border-[#232033] space-y-1.5">
+              <div className="max-h-[72px] overflow-y-auto space-y-0.5 text-[10px] leading-snug">
+                {chatMessages.slice(-4).map((msg) => (
+                  <div key={msg.id} className={msg.system ? 'text-[#D4A853] italic' : 'text-[#EDE7DA]'}>
+                    {!msg.system && <span className="font-semibold text-[#38BDF8] mr-1">{msg.senderName}:</span>}
+                    <span>{msg.text}</span>
+                  </div>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!quickChat.trim()) return;
+                  onSendChat(quickChat);
+                  setQuickChat('');
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  value={quickChat}
+                  onChange={(e) => setQuickChat(e.target.value)}
+                  maxLength={200}
+                  placeholder="Party chat..."
+                  className="flex-1 min-w-0 px-2 py-1 text-[10px] rounded bg-[#09080E] border border-[#2C263B] text-[#EDE7DA] placeholder-[#6E667A] focus:outline-none focus:border-[#38BDF8]"
+                />
+                <button
+                  type="submit"
+                  className="p-1 rounded bg-[#1E293B] border border-[#38BDF8]/60 text-[#E0F2FE] hover:bg-[#273852]"
+                  title="Send party chat"
+                >
+                  <Send className="w-3 h-3" />
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* TOP-CENTER: Boss Health Bar */}
-      {hud.bossActive && (
-        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 w-[min(460px,52vw)] bg-[#120D14]/92 border border-[#C82828]/80 rounded-md px-4 py-2.5 backdrop-blur-xs pointer-events-none">
-          <div className="flex items-center justify-between gap-3 mb-1.5">
-            <div className="flex items-center gap-2 min-w-0">
-              {activeRun.mode === 'pinnacle' ? (
-                <img
-                  src="/src/assets/images/boss_ashen_sovereign_1797960593893.jpg"
-                  alt="The Ashen Sovereign"
-                  referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded object-cover border border-[#D4A853]"
-                />
-              ) : (
-                <Skull className="w-4 h-4 text-[#EF4444] shrink-0" />
-              )}
-              <span className="font-display text-sm font-bold text-[#F5E6C8] truncate">{hud.bossName}</span>
-              {hud.bossPhase > 1 && <span className="text-xs font-mono text-[#F87171]">Phase {hud.bossPhase}</span>}
+      {/* TOP-CENTER: Boss Health Bar (Themed per Unique Act Boss) */}
+      {hud.bossActive && (() => {
+        const bMeta = hud.bossVariant ? ACT_BOSS_META[hud.bossVariant] : null;
+        const borderCol = bMeta?.borderColor || '#C82828';
+        const barGrad = bMeta?.barGradient || 'from-[#991B1B] via-[#DC2626] to-[#F59E0B]';
+        const accentCol = bMeta?.accentColor || '#EF4444';
+        const maxPhases = bMeta?.phases || 2;
+        return (
+          <div
+            className="absolute top-3.5 left-1/2 -translate-x-1/2 w-[min(500px,56vw)] bg-[#110C15]/95 border rounded-md px-4 py-2.5 pointer-events-none shadow-2xl"
+            style={{ borderColor: borderCol }}
+          >
+            <div className="flex items-center justify-between gap-3 mb-1.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {activeRun.mode === 'pinnacle' ? (
+                  <img
+                    src="/src/assets/images/boss_ashen_sovereign_1797960593893.jpg"
+                    alt="The Ashen Sovereign"
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded object-cover border border-[#D4A853] shrink-0"
+                  />
+                ) : (
+                  <div
+                    className="w-8 h-8 rounded border flex items-center justify-center shrink-0 bg-[#18121F]"
+                    style={{ borderColor: borderCol }}
+                  >
+                    {hud.bossVariant === 'act1_prelate' ? (
+                      <Flame className="w-4 h-4" style={{ color: accentCol }} />
+                    ) : hud.bossVariant === 'act2_archlich' ? (
+                      <Snowflake className="w-4 h-4" style={{ color: accentCol }} />
+                    ) : hud.bossVariant === 'act3_forgetitan' ? (
+                      <Hammer className="w-4 h-4" style={{ color: accentCol }} />
+                    ) : hud.bossVariant === 'act4_herald' ? (
+                      <Crown className="w-4 h-4" style={{ color: accentCol }} />
+                    ) : (
+                      <Skull className="w-4 h-4 text-[#EF4444]" />
+                    )}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-sm font-bold text-[#F5E6C8] truncate">{hud.bossName}</span>
+                    {(bMeta || hud.bossPhase > 1) && (
+                      <span
+                        className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-[#1B1424] border shrink-0"
+                        style={{ color: accentCol, borderColor: `${borderCol}88` }}
+                      >
+                        Phase {hud.bossPhase}/{maxPhases}
+                      </span>
+                    )}
+                  </div>
+                  {(bMeta?.title || hud.bossTitle) && (
+                    <div className="text-[10px] font-mono text-[#B7AFA2] truncate">
+                      {bMeta?.title || hud.bossTitle}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-[#F2E9D8] shrink-0">
+                {hud.bossHp.toLocaleString()} / {hud.bossMaxHp.toLocaleString()}
+              </span>
             </div>
-            <span className="text-xs font-mono tabular-nums text-[#F2E9D8] shrink-0">
-              {hud.bossHp.toLocaleString()} / {hud.bossMaxHp.toLocaleString()}
-            </span>
+            <div className="h-2.5 bg-[#1E141B] rounded-xs overflow-hidden relative">
+              <div
+                className={`h-full bg-gradient-to-r ${barGrad} transition-all duration-100`}
+                style={{ width: `${bossPct}%` }}
+              />
+              {/* Phase Threshold Tick Markers */}
+              {bMeta && maxPhases === 3 ? (
+                <>
+                  <div className="absolute top-0 bottom-0 left-[35%] w-px bg-[#0B0A0D]/80" />
+                  <div className="absolute top-0 bottom-0 left-[65%] w-px bg-[#0B0A0D]/80" />
+                </>
+              ) : bMeta ? (
+                <div
+                  className="absolute top-0 bottom-0 w-px bg-[#0B0A0D]/80"
+                  style={{ left: hud.bossVariant === 'act3_forgetitan' ? '50%' : '55%' }}
+                />
+              ) : null}
+            </div>
+            {hud.bossAbilityBanner && (
+              <div
+                className="mt-1.5 text-center text-[11px] font-display font-semibold tracking-wide"
+                style={{ color: accentCol }}
+              >
+                {hud.bossAbilityBanner}
+              </div>
+            )}
           </div>
-          <div className="h-2.5 bg-[#241418] rounded-xs overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-[#991B1B] via-[#DC2626] to-[#F59E0B] transition-all duration-100"
-              style={{ width: `${bossPct}%` }}
-            />
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* TOP-RIGHT (Below Canvas Minimap): Quick Simulation & Audio Controls */}
-      <div className="absolute top-[156px] right-4 flex items-center gap-1.5">
+      {/* TOP-RIGHT (Below Minimap): Auto-Farm, Pause, Audio & Menu */}
+      <div className="absolute top-[148px] right-4 flex items-center gap-1.5">
         <button
           onClick={() => {
             const eng = engineRef.current;
@@ -316,18 +605,18 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           className={`px-2.5 py-1 text-[11px] font-semibold rounded border transition-colors flex items-center gap-1 whitespace-nowrap ${
             hud.autoPilot
               ? 'bg-[#D4A853] border-[#FDE68A] text-[#110F15]'
-              : 'bg-[#120F18]/90 border-[#342D44] text-[#EDE7DA] hover:border-[#D4A853]'
+              : 'bg-[#120F18]/94 border-[#342D44] text-[#EDE7DA] hover:border-[#D4A853]'
           }`}
-          title="Toggle Manual PoE Control vs Auto-Farm (Tab)"
+          title="Toggle Auto-Farm Assist (Tab)"
         >
           {hud.autoPilot ? <Bot className="w-3.5 h-3.5" /> : <Hand className="w-3.5 h-3.5 text-[#D4A853]" />}
-          <span>{hud.autoPilot ? 'Auto-Farm: ON' : 'Manual Play'}</span>
+          <span>{hud.autoPilot ? 'Auto: ON' : movementMode === 'wasd' ? 'WASD' : 'Mouse'}</span>
         </button>
 
         {hud.autoPilot && (
           <button
             onClick={onToggleSpeed}
-            className="px-2 py-1 text-[11px] font-mono rounded bg-[#120F18]/90 border border-[#342D44] text-[#D4A853] hover:border-[#D4A853]"
+            className="px-2 py-1 text-[11px] font-mono rounded bg-[#120F18]/94 border border-[#342D44] text-[#D4A853] hover:border-[#D4A853]"
             title="Auto-Farm Speed"
           >
             {speedMultiplier}x
@@ -336,7 +625,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
         <button
           onClick={onTogglePause}
-          className="p-1.5 rounded bg-[#120F18]/90 border border-[#342D44] text-[#EDE7DA] hover:border-[#D4A853]"
+          className="p-1.5 rounded bg-[#120F18]/94 border border-[#342D44] text-[#EDE7DA] hover:border-[#D4A853]"
           title={paused ? 'Resume' : 'Pause'}
           aria-label={paused ? 'Resume' : 'Pause'}
         >
@@ -345,18 +634,27 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
         <button
           onClick={onToggleMute}
-          className="p-1.5 rounded bg-[#120F18]/90 border border-[#342D44] text-[#EDE7DA] hover:border-[#D4A853]"
+          className="p-1.5 rounded bg-[#120F18]/94 border border-[#342D44] text-[#EDE7DA] hover:border-[#D4A853]"
           title={muted ? 'Unmute' : 'Mute'}
           aria-label={muted ? 'Unmute' : 'Mute'}
         >
           {muted ? <VolumeX className="w-3.5 h-3.5 text-[#8E859A]" /> : <Volume2 className="w-3.5 h-3.5 text-[#D4A853]" />}
         </button>
+
+        <button
+          onClick={onOpenEscapeMenu}
+          className="p-1.5 rounded bg-[#120F18]/94 border border-[#342D44] text-[#EDE7DA] hover:border-[#D4A853]"
+          title="Menu & Settings (Esc)"
+          aria-label="Menu and Settings"
+        >
+          <Settings className="w-3.5 h-3.5 text-[#D4A853]" />
+        </button>
       </div>
 
-      {/* AUTHENTIC PATH OF EXILE BOTTOM HUD: LIFE GLOBE · FLASKS · SKILLS · MENUS · WARD GLOBE */}
+      {/* PATH OF EXILE BOTTOM HUD: LIFE GLOBE · FLASKS · SKILLS · MENUS · WARD GLOBE */}
       <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-end gap-3 max-w-[98vw] px-2">
-        {/* LEFT: Iconic Blood Crimson Life Globe */}
-        <div className="relative w-[88px] h-[88px] rounded-full bg-[#160B0E] border-2 border-[#D4A853]/80 shadow-2xl overflow-hidden shrink-0">
+        {/* LEFT: Blood Crimson Life Globe */}
+        <div className="relative w-[86px] h-[86px] rounded-full bg-[#160B0E] border-2 border-[#D4A853]/80 shadow-2xl overflow-hidden shrink-0">
           <div
             className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#7F1D1D] via-[#B91C1C] to-[#EF4444] transition-all duration-100"
             style={{ height: `${hpPct}%` }}
@@ -364,21 +662,18 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.22),transparent_60%)]" />
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
             <span className="text-[10px] font-semibold text-[#FDE68A] drop-shadow">LIFE</span>
-            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">
-              {hud.hp}
-            </span>
-            <span className="text-[10px] font-mono tabular-nums text-[#FECACA]/90 drop-shadow">
-              /{hud.maxHp}
-            </span>
+            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">{hud.hp}</span>
+            <span className="text-[10px] font-mono tabular-nums text-[#FECACA]/90 drop-shadow">/{hud.maxHp}</span>
           </div>
         </div>
 
-        {/* CENTER HUD DOCK: Flasks + Active Skill Bar + Quick Menu Buttons */}
-        <div className="bg-[#120F18]/92 border border-[#342C44] rounded-lg px-3 py-2 backdrop-blur-xs space-y-2 shadow-2xl">
-          {/* Top Row inside Dock: Controls Hint + Active Mechanics */}
+        {/* CENTER HUD DOCK */}
+        <div className="bg-[#120F18]/95 border border-[#342C44] rounded-lg px-3 py-2 space-y-2 shadow-2xl">
           <div className="flex items-center justify-between gap-4 text-[10px] font-mono text-[#9E9589] border-b border-[#252031] pb-1.5">
             <span className="truncate">
-              WASD / Hold Click: Move · Click Enemy / Q: {build.primarySkill.name} · RMB / E: {build.secondarySkill.name} · Space: Dash · Tab: Auto
+              {movementMode === 'wasd'
+                ? `WASD: Move · LMB / Q: ${build.primarySkill.name} (Click Loot/Chests to Interact) · RMB / E: ${build.secondarySkill.name} · Space: Dash · Esc: Menu`
+                : `LMB: Move & Interact · Click Enemy / Shift+LMB / Q: ${build.primarySkill.name} · RMB / E: ${build.secondarySkill.name} · Space: Dash · Esc: Menu`}
             </span>
             <span className="text-[#D4A853] shrink-0 tabular-nums">
               {gold.toLocaleString()}g · Lv {level}
@@ -386,7 +681,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           </div>
 
           <div className="flex items-center gap-3 flex-wrap justify-center">
-            {/* 4 PoE Flasks (Keys 1-4) */}
+            {/* 4 Flasks (Keys 1-4) */}
             <div className="flex items-center gap-1.5">
               {hud.flasks.map((fl, idx) => {
                 const fillPct = fl.maxCharges > 0 ? (fl.charges / fl.maxCharges) * 100 : 0;
@@ -425,19 +720,20 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
             <div className="h-10 w-px bg-[#2D273A]" />
 
-            {/* Action Skill Bar (Primary Q/LMB, Secondary E/RMB, Dash Space) */}
+            {/* Active Skill Bar */}
             <div className="flex items-center gap-1.5">
-              {/* Primary Skill */}
               <button
                 onClick={() => onToggleDrawer('skills')}
                 className="relative w-12 h-12 rounded border border-[#D4A853]/80 bg-[#1A1624] flex flex-col items-center justify-center overflow-hidden hover:brightness-110"
-                title={`Primary Skill: ${build.primarySkill.name} (Q / Click Enemy)`}
+                title={`Primary Skill: ${build.primarySkill.name} (${movementMode === 'wasd' ? 'LMB / Q' : 'Q / Click Enemy'})`}
               >
                 <Zap className="w-4 h-4" style={{ color: build.primarySkill.color }} />
                 <span className="text-[9px] font-mono text-[#F5E6C8] mt-0.5 truncate max-w-[44px]">
                   {build.primarySkill.name.split(' ')[0]}
                 </span>
-                <span className="absolute top-0.5 left-1 text-[9px] font-mono text-[#D4A853]">Q</span>
+                <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#D4A853]">
+                  {movementMode === 'wasd' ? 'LMB' : 'Q'}
+                </span>
                 {hud.primaryCdRatio > 0.05 && (
                   <div
                     className="absolute inset-0 bg-black/55 origin-bottom"
@@ -446,17 +742,16 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                 )}
               </button>
 
-              {/* Secondary Skill */}
               <button
                 onClick={() => onToggleDrawer('skills')}
                 className="relative w-12 h-12 rounded border border-[#60A5FA]/75 bg-[#161926] flex flex-col items-center justify-center overflow-hidden hover:brightness-110"
-                title={`Secondary Skill: ${build.secondarySkill.name} (E / Right-Click)`}
+                title={`Secondary Skill: ${build.secondarySkill.name} (RMB / E)`}
               >
                 <Zap className="w-4 h-4" style={{ color: build.secondarySkill.color }} />
                 <span className="text-[9px] font-mono text-[#DBEAFE] mt-0.5 truncate max-w-[44px]">
                   {build.secondarySkill.name.split(' ')[0]}
                 </span>
-                <span className="absolute top-0.5 left-1 text-[9px] font-mono text-[#93C5FD]">RMB</span>
+                <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#93C5FD]">RMB</span>
                 {hud.secondaryCdRatio > 0.05 && (
                   <div
                     className="absolute inset-0 bg-black/55 origin-bottom"
@@ -465,7 +760,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                 )}
               </button>
 
-              {/* Dash Skill (Space) */}
               <button
                 onClick={() => engineRef.current?.triggerDash()}
                 className={`relative w-12 h-12 rounded border flex flex-col items-center justify-center overflow-hidden ${
@@ -473,7 +767,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                     ? 'border-[#34D399]/75 bg-[#11201D] hover:brightness-110'
                     : 'border-[#2D273A] bg-[#14111B]'
                 }`}
-                title="Shadow / Flame Dash (Spacebar — Invulnerable Evade)"
+                title="Dash (Spacebar — Invulnerable Evade)"
               >
                 <Wind className="w-4 h-4 text-[#34D399]" />
                 <span className="text-[9px] font-mono text-[#A7F3D0] mt-0.5">
@@ -485,7 +779,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
             <div className="h-10 w-px bg-[#2D273A]" />
 
-            {/* PoE Drawer Panel Buttons */}
+            {/* Overlay Panel Buttons */}
             <div className="flex items-center gap-1">
               {(
                 [
@@ -494,9 +788,11 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                   { id: 'gear', label: 'Gear', key: 'I' },
                   { id: 'forge', label: 'Forge', key: 'C' },
                   { id: 'atlas', label: 'Atlas', key: 'M' },
+                  { id: 'coop', label: coopRoom ? `Co-op (${coopRoom.members.length}/4)` : 'Co-op', key: 'O' },
                 ] as { id: Exclude<DrawerPanelId, null>; label: string; key: string }[]
               ).map((btn) => {
                 const open = activeDrawer === btn.id;
+                const isCoopActive = btn.id === 'coop' && Boolean(coopRoom);
                 return (
                   <button
                     key={btn.id}
@@ -504,6 +800,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                     className={`px-2.5 py-2 rounded border text-[11px] font-medium transition-colors whitespace-nowrap flex items-center gap-1 ${
                       open
                         ? 'bg-[#D4A853] border-[#FDE68A] text-[#110F15] font-semibold'
+                        : isCoopActive
+                        ? 'bg-[#122030] border-[#38BDF8] text-[#E0F2FE] hover:border-[#7DD3FC]'
                         : 'bg-[#191622] border-[#332C44] text-[#EDE7DA] hover:border-[#D4A853]'
                     }`}
                   >
@@ -516,17 +814,17 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
               })}
 
               <button
-                onClick={onOpenSaveModal}
+                onClick={onOpenEscapeMenu}
                 className="px-2.5 py-2 rounded border border-[#332C44] bg-[#191622] text-[11px] text-[#C8C0B4] hover:border-[#D4A853] whitespace-nowrap"
               >
-                Save
+                Menu [Esc]
               </button>
             </div>
           </div>
         </div>
 
-        {/* RIGHT: Iconic Sapphire Ward Globe + Portrait Badge */}
-        <div className="relative w-[88px] h-[88px] rounded-full bg-[#0C1324] border-2 border-[#60A5FA]/75 shadow-2xl overflow-hidden shrink-0">
+        {/* RIGHT: Sapphire Ward Globe */}
+        <div className="relative w-[86px] h-[86px] rounded-full bg-[#0C1324] border-2 border-[#60A5FA]/75 shadow-2xl overflow-hidden shrink-0">
           <div
             className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#1E3A8A] via-[#2563EB] to-[#60A5FA] transition-all duration-100"
             style={{ height: `${wardPct}%` }}
@@ -534,25 +832,24 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.22),transparent_60%)]" />
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
             <span className="text-[10px] font-semibold text-[#DBEAFE] drop-shadow">WARD</span>
-            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">
-              {hud.ward}
-            </span>
-            <span className="text-[10px] font-mono tabular-nums text-[#BFDBFE]/90 drop-shadow">
-              /{hud.maxWard}
-            </span>
+            <span className="text-xs font-mono font-bold tabular-nums text-white drop-shadow">{hud.ward}</span>
+            <span className="text-[10px] font-mono tabular-nums text-[#BFDBFE]/90 drop-shadow">/{hud.maxWard}</span>
           </div>
           <img
             src={originPortrait}
             alt={originName}
             referrerPolicy="no-referrer"
-            className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full object-cover border border-[#D4A853] opacity-90 pointer-events-none"
+            className="absolute bottom-1 right-1 w-6 h-6 rounded-full object-cover border border-[#D4A853] opacity-90 pointer-events-none"
           />
         </div>
       </div>
 
-      {/* FULL-WIDTH BOTTOM EXPERIENCE BAR (Classic PoE Style) */}
+      {/* FULL-WIDTH BOTTOM EXPERIENCE BAR */}
       <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-[#120F17] border-t border-[#2A2535]">
-        <div className="h-full bg-gradient-to-r from-[#A16207] via-[#D4A853] to-[#FDE68A] transition-all duration-150" style={{ width: `${xpPct}%` }} />
+        <div
+          className="h-full bg-gradient-to-r from-[#A16207] via-[#D4A853] to-[#FDE68A] transition-all duration-150"
+          style={{ width: `${xpPct}%` }}
+        />
       </div>
     </div>
   );

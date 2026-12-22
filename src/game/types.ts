@@ -61,6 +61,13 @@ export type CurrencyId =
 
 export type CrestId = 'crest_ember' | 'crest_rime' | 'crest_tempest' | 'crest_void';
 
+export type BossVariantId =
+  | 'act1_prelate'
+  | 'act2_archlich'
+  | 'act3_forgetitan'
+  | 'act4_herald'
+  | 'pinnacle_sovereign';
+
 export type StatKey =
   | 'flatPhys'
   | 'flatFire'
@@ -204,6 +211,7 @@ export interface UniqueMechanicDef {
   flavor: string;
   minLevel: number;
   pinnacleOnly?: boolean;
+  actBossVariant?: BossVariantId;
   implicit: { label: string; stat: StatKey; value: number };
   fixedStats: StatBag;
   uniqueEffectLabel: string;
@@ -269,6 +277,7 @@ export interface WaystoneMod {
 
 export interface WaystoneItem {
   id: string;
+  mapId: string; // references AtlasMapDef.id
   name: string;
   biome: 'cathedral' | 'ossuary' | 'foundry' | 'sanctum' | 'voidspire';
   tier: number; // 1..16
@@ -278,6 +287,19 @@ export interface WaystoneItem {
   iir: number;
   packSize: number;
   corrupted?: boolean;
+}
+
+export interface AtlasMapDef {
+  id: string;
+  name: string;
+  tier: number; // 1..16
+  tierBand: 'white' | 'yellow' | 'red';
+  biome: 'cathedral' | 'ossuary' | 'foundry' | 'sanctum' | 'voidspire';
+  bossName: string;
+  x: number; // 0..100 normalized Atlas SVG layout
+  y: number;
+  connectedTo: string[];
+  bonusRequirement: string;
 }
 
 export interface AtlasPassiveDef {
@@ -301,12 +323,16 @@ export interface AtlasPassiveDef {
 
 export interface CampaignZoneDef {
   id: string;
-  act: number;
+  act: 1 | 2 | 3 | 4;
+  zoneNumber: 1 | 2 | 3 | 4 | 5;
   name: string;
   biome: 'cathedral' | 'ossuary' | 'foundry' | 'sanctum' | 'voidspire';
   areaLevel: number;
   bossName: string;
+  bossTitle?: string;
+  bossVariant?: BossVariantId;
   killsToBoss: number;
+  isActBoss?: boolean;
   description: string;
 }
 
@@ -387,11 +413,16 @@ export interface BuildSnapshot {
 export interface ActiveRunTarget {
   mode: 'campaign' | 'atlas' | 'pinnacle';
   zoneId?: string;
+  nextZoneId?: string;
+  nextZoneLabel?: string;
   waystone?: WaystoneItem;
+  portalsRemaining?: number; // 6 portals for Atlas/Pinnacle maps like PoE
   areaLevel: number;
   name: string;
   biome: 'cathedral' | 'ossuary' | 'foundry' | 'sanctum' | 'voidspire';
   bossName: string;
+  bossTitle?: string;
+  bossVariant?: BossVariantId;
   killsToBoss: number;
   iiq: number;
   iir: number;
@@ -414,6 +445,8 @@ export interface FlaskHudState {
   color: string;
 }
 
+export type MovementMode = 'wasd' | 'mouse';
+
 export interface CombatHudSnapshot {
   hp: number;
   maxHp: number;
@@ -423,6 +456,9 @@ export interface CombatHudSnapshot {
   killsToBoss: number;
   bossActive: boolean;
   bossName: string;
+  bossTitle?: string;
+  bossVariant?: BossVariantId;
+  bossAbilityBanner?: string;
   bossHp: number;
   bossMaxHp: number;
   bossPhase: number;
@@ -430,6 +466,7 @@ export interface CombatHudSnapshot {
   liveDps: number;
   zoneClears: number;
   deaths: number;
+  portalsRemaining: number | null;
   exileAction: string;
   dashCdRemaining: number;
   dashMaxCd: number;
@@ -438,6 +475,7 @@ export interface CombatHudSnapshot {
   flasks: FlaskHudState[];
   groundLootCount: number;
   autoPilot: boolean;
+  movementMode: MovementMode;
 }
 
 export interface DropLogEntry {
@@ -474,8 +512,12 @@ export interface GameState {
   gold: number;
   salvageDust: number;
 
-  unlockedCampaignIndex: number; // 0..4
-  highestAtlasTier: number; // 0..16 (0 = not yet in Atlas)
+  unlockedCampaignIndex: number; // 0..19 (4 Acts x 5 Zones)
+  campaignCompleted: boolean; // True after defeating Act 4 Zone 5 Boss -> Unlocks PoE Mapping!
+  completedActBosses: number[]; // Act numbers [1, 2, 3, 4] for bonus passive skill points
+  completedAtlasMaps: string[]; // AtlasMapDef.id completed (any rarity)
+  bonusCompletedAtlasMaps: string[]; // AtlasMapDef.id with PoE Bonus Objective completed (+1 Atlas Pt & +6% higher tier map drop each!)
+  highestAtlasTier: number; // 0..16 (0 = not yet completed a map)
   atlasPointsTotal: number;
   allocatedAtlasNodes: string[];
   waystones: WaystoneItem[];
@@ -486,6 +528,7 @@ export interface GameState {
   lootFilter: LootFilterConfig;
   recentDrops: DropLogEntry[];
 
+  movementMode: MovementMode;
   speedMultiplier: 1 | 2;
   paused: boolean;
   muted: boolean;

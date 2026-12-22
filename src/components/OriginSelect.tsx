@@ -1,14 +1,20 @@
 import React, { useState } from 'react';
-import { Sword, Sparkles, Compass } from 'lucide-react';
+import { Sword, Sparkles, Compass, Play } from 'lucide-react';
 import { ORIGINS } from '../game/data/passiveWeb';
 import { ACTIVE_SKILLS, SUPPORT_GEMS } from '../game/data/skills';
-import { OriginId } from '../game/types';
+import { GameState, OriginId } from '../game/types';
 
 interface OriginSelectProps {
+  savedExile?: GameState | null;
+  onContinueSaved?: () => void;
   onBeginExile: (origin: OriginId) => void;
 }
 
-export const OriginSelect: React.FC<OriginSelectProps> = ({ onBeginExile }) => {
+export const OriginSelect: React.FC<OriginSelectProps> = ({
+  savedExile,
+  onContinueSaved,
+  onBeginExile,
+}) => {
   const [selected, setSelected] = useState<OriginId>('vanguard');
   const originList = Object.values(ORIGINS);
   const current = ORIGINS[selected];
@@ -26,13 +32,13 @@ export const OriginSelect: React.FC<OriginSelectProps> = ({ onBeginExile }) => {
         <div className="absolute inset-0 bg-gradient-to-t from-[#0B0A0D] via-[#0B0A0D]/55 to-[#0B0A0D]/30" />
         <div className="absolute inset-0 max-w-6xl mx-auto px-6 flex flex-col justify-end pb-6">
           <div className="text-xs font-mono text-[#D4A853] tracking-wider mb-1">
-            Gothic Dark-Fantasy Action RPG
+            Isometric 3D Gothic Action RPG
           </div>
           <h1 className="font-display text-3xl sm:text-5xl font-bold text-[#F5E6C8] tracking-tight">
             Ashen Reliquary
           </h1>
           <p className="text-sm text-[#C8C0B4] max-w-2xl mt-2">
-            Explore sprawling gothic cathedrals with WASD or Click-to-Move, aim skills at your cursor, dash through boss slams, drink charge-refilling flasks, and toggle Auto-Farm anytime while engineering your passive web, support gems, Exalted/LP gear, Divinity Slates, and Atlas Waystones.
+            Explore isometric 3D gothic cathedrals with WASD or Mouse movement (switchable in Settings), aim skills toward your cursor, loot Reliquary chests and shrines, and build your exile across a massive Passive Web, Support Gems, Exalted/LP crafting, Divinity Slates, and Atlas Waystones.
           </p>
         </div>
       </div>
@@ -46,13 +52,26 @@ export const OriginSelect: React.FC<OriginSelectProps> = ({ onBeginExile }) => {
               All origins share the exact same massive Passive Web, all 6 Active Skills, and all 18 Support Gems—your origin sets your starting hub and initial kit.
             </p>
           </div>
-          <button
-            onClick={() => onBeginExile(selected)}
-            className="px-6 py-2.5 rounded-md bg-[#D4A853] text-[#110F15] hover:bg-[#E4BA66] font-semibold text-sm transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Sword className="w-4 h-4" />
-            <span>Enter Reliquary as {current.name}</span>
-          </button>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {savedExile && onContinueSaved && (
+              <button
+                onClick={onContinueSaved}
+                className="px-5 py-2.5 rounded-md bg-[#1D1829] border border-[#D4A853] text-[#F5E6C8] hover:bg-[#282138] font-semibold text-sm transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Play className="w-4 h-4 text-[#D4A853]" />
+                <span>
+                  Continue {ORIGINS[savedExile.origin].name} (Lv {savedExile.level})
+                </span>
+              </button>
+            )}
+            <button
+              onClick={() => onBeginExile(selected)}
+              className="px-6 py-2.5 rounded-md bg-[#D4A853] text-[#110F15] hover:bg-[#E4BA66] font-semibold text-sm transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Sword className="w-4 h-4" />
+              <span>Start New {current.name}</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -120,19 +139,19 @@ export const OriginSelect: React.FC<OriginSelectProps> = ({ onBeginExile }) => {
           <div className="flex items-start gap-2.5">
             <Sparkles className="w-4 h-4 text-[#D4A853] shrink-0 mt-0.5" />
             <div>
-              <span className="text-[#EDE7DA] font-medium">Visible Build Physics:</span> Every extra projectile, pierce, chain, fork, AoE increase, Cast on Crit, and explode-on-death manifests live on screen.
+              <span className="text-[#EDE7DA] font-medium">Isometric 3D Combat:</span> Every projectile, chain lightning arc, cleave, heavenly pillar, pierce, fork, and explode-on-death renders live in 3D.
             </div>
           </div>
           <div className="flex items-start gap-2.5">
             <Sword className="w-4 h-4 text-[#C084FC] shrink-0 mt-0.5" />
             <div>
-              <span className="text-[#EDE7DA] font-medium">Exalted & Eternity Slamming:</span> Craft with 10 orbs + Forging Potential, hunt T6/T7 Exalted drops, slam them into 1–4 LP Uniques, and socket Divinity Slates.
+              <span className="text-[#EDE7DA] font-medium">Exalted & Eternity Slamming:</span> Craft with 11 currency orbs + Forging Potential, slam Exalted affixes into 1–4 LP Uniques, and socket Divinity Slates.
             </div>
           </div>
           <div className="flex items-start gap-2.5">
             <Compass className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
             <div>
-              <span className="text-[#EDE7DA] font-medium">Rollable Atlas Maps:</span> Progress from Acts 1–5 into T1–T16 craftable Waystones, specialize your Atlas tree, and challenge the Ashen Sovereign.
+              <span className="text-[#EDE7DA] font-medium">4-Act Campaign & Atlas of Worlds:</span> Battle across 4 Acts (20 zones) and 4 Act Bosses to unlock the 6-Portal Map Device, T1–T16 connected Atlas Maps, and the Ashen Sovereign.
             </div>
           </div>
         </div>

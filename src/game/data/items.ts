@@ -1,5 +1,6 @@
 import {
   AffixRoll,
+  BossVariantId,
   CurrencyId,
   DivinitySlate,
   EquipSlot,
@@ -336,6 +337,59 @@ export const UNIQUE_ITEMS: UniqueMechanicDef[] = [
     uniqueEffectLabel: '+2 Projectiles, +2 Chains, +30% Area Radius, and +35% Echo Cast Chance.',
     uniqueEffectStats: { extraProjectiles: 2, chainCount: 2, aoeRadius: 30, doubleCastChance: 35 },
   },
+  // Signature Act Boss Uniques (Acts 1–4 Finales)
+  {
+    id: 'u_malakor_mitre',
+    name: "Malakor's Blazing Mitre",
+    slot: 'helm',
+    baseName: 'Cathedral Visage',
+    flavor: '“Ash and incense crowned the last prelate of the nave.”',
+    minLevel: 8,
+    actBossVariant: 'act1_prelate',
+    implicit: { label: '+10% Area of Effect', stat: 'aoeRadius', value: 10 },
+    fixedStats: { maxLife: 68, incFire: 38, fireRes: 28 },
+    uniqueEffectLabel: '+28% Area Radius, +25% Ignite Chance, and slain foes detonate for 14% Max Life.',
+    uniqueEffectStats: { aoeRadius: 28, igniteChance: 25, explodeOnDeathPct: 14 },
+  },
+  {
+    id: 'u_vespera_phylactery',
+    name: "Vespera's Rime Phylactery",
+    slot: 'offhand',
+    baseName: 'Censer Focus',
+    flavor: '“Cold preserves the oath long after the bone turns to dust.”',
+    minLevel: 18,
+    actBossVariant: 'act2_archlich',
+    implicit: { label: '+35 Maximum Ward', stat: 'maxWard', value: 35 },
+    fixedStats: { maxWard: 85, incCold: 45, coldRes: 32, chillChance: 25 },
+    uniqueEffectLabel: 'Chilled foes shatter on death (+16% Max Life) and +2 Additional Chains.',
+    uniqueEffectStats: { crimsonShatter: 1, explodeOnDeathPct: 16, chainCount: 2 },
+  },
+  {
+    id: 'u_ignis_gauntlets',
+    name: 'Crucible-Breaker Gauntlets',
+    slot: 'gloves',
+    baseName: 'Sanguine Gauntlets',
+    flavor: '“Tempered in the slag of a thousand shattered blades.”',
+    minLevel: 28,
+    actBossVariant: 'act3_forgetitan',
+    implicit: { label: '+8% Attack & Cast Speed', stat: 'attackCastSpeed', value: 8 },
+    fixedStats: { flatFire: 48, armor: 140, attackCastSpeed: 22, fireRes: 35 },
+    uniqueEffectLabel: '20% More Damage, +24% Area of Effect Radius, and +30% Critical Multiplier.',
+    uniqueEffectStats: { moreDamage: 20, aoeRadius: 24, critMulti: 30 },
+  },
+  {
+    id: 'u_herald_signet',
+    name: 'Signet of the Shattered Eclipse',
+    slot: 'ring',
+    baseName: 'Onyx Band',
+    flavor: '“He who breaks the Herald inherits the Atlas beyond.”',
+    minLevel: 40,
+    actBossVariant: 'act4_herald',
+    implicit: { label: '+16% Damage', stat: 'incDamage', value: 16 },
+    fixedStats: { maxLife: 95, maxWard: 75, incDamage: 38, chaosRes: 22 },
+    uniqueEffectLabel: '+1 to Level of All Active Skills, +25% Double-Cast Echo, and +1 Additional Projectile.',
+    uniqueEffectStats: { skillLevelAll: 1, doubleCastChance: 25, extraProjectiles: 1 },
+  },
 ];
 
 // Torchlight Infinite-inspired Divinity Slates (socketable into the 4-slot Divinity Pedestal)
@@ -490,7 +544,9 @@ export function generateDroppedItem(
   const uniqueChance = forcePinnacle ? 1.0 : Math.min(0.22, 0.032 * iirMult);
   if (roll < uniqueChance) {
     const eligible = UNIQUE_ITEMS.filter(
-      (u) => (forcePinnacle ? u.pinnacleOnly || u.minLevel <= areaLevel + 8 : !u.pinnacleOnly && u.minLevel <= areaLevel + 5)
+      (u) =>
+        !u.actBossVariant &&
+        (forcePinnacle ? u.pinnacleOnly || u.minLevel <= areaLevel + 8 : !u.pinnacleOnly && u.minLevel <= areaLevel + 5)
     );
     const uDef = eligible.length > 0 ? pick(eligible) : UNIQUE_ITEMS[0];
 
@@ -580,6 +636,39 @@ export function generateDroppedItem(
     maxForgingPotential: fpBase,
     implicit: base.implicit,
     affixes,
+  };
+}
+
+export function generateBossSignatureUnique(
+  bossVariant: BossVariantId,
+  areaLevel: number,
+  uniqueLpBonusPct = 0
+): GearItem | null {
+  const uDef = UNIQUE_ITEMS.find((u) => u.actBossVariant === bossVariant);
+  if (!uDef) return null;
+
+  // Act Bosses guarantee at least 1 LP and can roll up to 3–4 LP!
+  const lpRoll = Math.random() * (1 + uniqueLpBonusPct / 100);
+  let lp = 1;
+  if (lpRoll > 0.94 && areaLevel >= 30) lp = 4;
+  else if (lpRoll > 0.78 && areaLevel >= 20) lp = 3;
+  else if (lpRoll > 0.45) lp = 2;
+
+  return {
+    id: nextUid('unq'),
+    name: uDef.name,
+    baseName: uDef.baseName,
+    slot: uDef.slot,
+    itemLevel: areaLevel,
+    rarity: 'unique',
+    forgingPotential: 0,
+    maxForgingPotential: 0,
+    implicit: uDef.implicit,
+    affixes: [],
+    uniqueId: uDef.id,
+    uniqueEffectLabel: uDef.uniqueEffectLabel,
+    uniqueEffectStats: uDef.uniqueEffectStats,
+    legendaryPotential: lp,
   };
 }
 

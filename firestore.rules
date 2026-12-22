@@ -1,0 +1,628 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 8 && code.matches('^[A-Z0-9]{4,8}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function roomIsOpen(roomCode) {
+      return exists(/databases/$(database)/documents/coopRooms/$(roomCode))
+        && get(/databases/$(database)/documents/coopRooms/$(roomCode)).data.status == 'open';
+    }
+
+    function isRoomHost(roomCode) {
+      return exists(/databases/$(database)/documents/coopRooms/$(roomCode))
+        && get(/databases/$(database)/documents/coopRooms/$(roomCode)).data.hostUid == request.auth.uid;
+    }
+
+    // Validation Blueprint: ExileCloudSave
+    function isValidExileCloudSave(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'origin',
+          'level',
+          'highestAtlasTier',
+          'campaignCompleted',
+          'totalKills',
+          'exileData',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'origin',
+          'level',
+          'highestAtlasTier',
+          'campaignCompleted',
+          'totalKills',
+          'exileData',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && data.origin is string
+        && data.origin.size() <= 20
+        && data.origin in ['vanguard', 'shadow', 'occultist']
+        && data.level is number
+        && data.level >= 1
+        && data.level <= 100
+        && data.highestAtlasTier is number
+        && data.highestAtlasTier >= 0
+        && data.highestAtlasTier <= 16
+        && data.campaignCompleted is bool
+        && data.totalKills is number
+        && data.totalKills >= 0
+        && data.exileData is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CoopParty
+    function isValidCoopParty(data) {
+      return data.keys().hasAll([
+          'roomCode',
+          'name',
+          'hostUid',
+          'hostName',
+          'hostOrigin',
+          'hostLevel',
+          'zoneName',
+          'areaLevel',
+          'mode',
+          'visibility',
+          'status',
+          'memberCount',
+          'maxMembers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode',
+          'name',
+          'hostUid',
+          'hostName',
+          'hostOrigin',
+          'hostLevel',
+          'zoneName',
+          'areaLevel',
+          'mode',
+          'visibility',
+          'status',
+          'memberCount',
+          'maxMembers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 48
+        && isValidId(data.hostUid)
+        && data.hostUid == request.auth.uid
+        && data.hostName is string
+        && data.hostName.size() >= 1
+        && data.hostName.size() <= 40
+        && data.hostOrigin is string
+        && data.hostOrigin.size() <= 20
+        && data.hostOrigin in ['vanguard', 'shadow', 'occultist']
+        && data.hostLevel is number
+        && data.hostLevel >= 1
+        && data.hostLevel <= 100
+        && data.zoneName is string
+        && data.zoneName.size() >= 1
+        && data.zoneName.size() <= 80
+        && data.areaLevel is number
+        && data.areaLevel >= 1
+        && data.areaLevel <= 100
+        && data.mode is string
+        && data.mode.size() <= 20
+        && data.mode in ['campaign', 'atlas', 'pinnacle']
+        && data.visibility is string
+        && data.visibility.size() <= 20
+        && data.visibility in ['public', 'private']
+        && data.status is string
+        && data.status.size() <= 20
+        && data.status in ['open', 'full', 'closed']
+        && data.memberCount is number
+        && data.memberCount >= 1
+        && data.memberCount <= 4
+        && data.maxMembers is number
+        && data.maxMembers == 4
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CoopRoomState (serverless co-op instance)
+    function isValidCoopRoomState(data) {
+      return data.keys().hasAll([
+          'roomCode',
+          'partyName',
+          'visibility',
+          'status',
+          'hostUid',
+          'hostClientId',
+          'zoneRevision',
+          'run',
+          'monsters',
+          'recentEvents',
+          'killsInZone',
+          'killsToBoss',
+          'bossActive',
+          'bossHp',
+          'bossMaxHp',
+          'bossPhase',
+          'exitPortalOpen',
+          'portalsRemaining',
+          'memberCount',
+          'rtcAnswers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode',
+          'partyName',
+          'visibility',
+          'status',
+          'hostUid',
+          'hostClientId',
+          'zoneRevision',
+          'run',
+          'monsters',
+          'recentEvents',
+          'killsInZone',
+          'killsToBoss',
+          'bossActive',
+          'bossHp',
+          'bossMaxHp',
+          'bossPhase',
+          'exitPortalOpen',
+          'portalsRemaining',
+          'memberCount',
+          'rtcAnswers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && data.partyName is string
+        && data.partyName.size() >= 2
+        && data.partyName.size() <= 48
+        && data.visibility is string
+        && data.visibility.size() <= 16
+        && data.visibility in ['public', 'private']
+        && data.status is string
+        && data.status.size() <= 16
+        && data.status in ['open', 'closed']
+        && isValidId(data.hostUid)
+        && data.hostUid == request.auth.uid
+        && isValidId(data.hostClientId)
+        && data.zoneRevision is number
+        && data.zoneRevision >= 1
+        && data.zoneRevision <= 100000
+        && data.run is map
+        && data.monsters is list
+        && data.monsters.size() <= 24
+        && (data.monsters.size() == 0 || data.monsters[0] is map)
+        && data.recentEvents is list
+        && data.recentEvents.size() <= 16
+        && (data.recentEvents.size() == 0 || data.recentEvents[0] is map)
+        && data.killsInZone is number
+        && data.killsInZone >= 0
+        && data.killsInZone <= 10000
+        && data.killsToBoss is number
+        && data.killsToBoss >= 1
+        && data.killsToBoss <= 100
+        && data.bossActive is bool
+        && data.bossHp is number
+        && data.bossHp >= 0
+        && data.bossMaxHp is number
+        && data.bossMaxHp >= 1
+        && data.bossPhase is number
+        && data.bossPhase >= 1
+        && data.bossPhase <= 5
+        && data.exitPortalOpen is bool
+        && data.portalsRemaining is number
+        && data.portalsRemaining >= -1
+        && data.portalsRemaining <= 6
+        && data.memberCount is number
+        && data.memberCount >= 1
+        && data.memberCount <= 4
+        && data.rtcAnswers is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CoopRoomMember
+    function isValidCoopRoomMember(data) {
+      return data.keys().hasAll([
+          'memberId',
+          'roomCode',
+          'uid',
+          'name',
+          'origin',
+          'level',
+          'x',
+          'y',
+          'facing',
+          'hp',
+          'maxHp',
+          'ward',
+          'maxWard',
+          'alive',
+          'primarySkillId',
+          'color',
+          'castSeq',
+          'lastCast',
+          'hitSeq',
+          'pendingHits',
+          'deathSeq',
+          'rtcOffer',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberId',
+          'roomCode',
+          'uid',
+          'name',
+          'origin',
+          'level',
+          'x',
+          'y',
+          'facing',
+          'hp',
+          'maxHp',
+          'ward',
+          'maxWard',
+          'alive',
+          'primarySkillId',
+          'color',
+          'castSeq',
+          'lastCast',
+          'hitSeq',
+          'pendingHits',
+          'deathSeq',
+          'rtcOffer',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.memberId)
+        && isValidRoomCode(data.roomCode)
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 40
+        && data.origin is string
+        && data.origin.size() <= 20
+        && data.origin in ['vanguard', 'shadow', 'occultist']
+        && data.level is number
+        && data.level >= 1
+        && data.level <= 100
+        && data.x is number
+        && data.x >= -200
+        && data.x <= 3000
+        && data.y is number
+        && data.y >= -200
+        && data.y <= 2500
+        && data.facing is number
+        && data.facing >= -10
+        && data.facing <= 10
+        && data.hp is number
+        && data.hp >= 0
+        && data.hp <= 10000000
+        && data.maxHp is number
+        && data.maxHp >= 1
+        && data.maxHp <= 10000000
+        && data.ward is number
+        && data.ward >= 0
+        && data.ward <= 10000000
+        && data.maxWard is number
+        && data.maxWard >= 0
+        && data.maxWard <= 10000000
+        && data.alive is bool
+        && data.primarySkillId is string
+        && data.primarySkillId.size() >= 1
+        && data.primarySkillId.size() <= 32
+        && data.color is string
+        && data.color.size() >= 4
+        && data.color.size() <= 16
+        && data.castSeq is number
+        && data.castSeq >= 0
+        && data.lastCast is map
+        && data.hitSeq is number
+        && data.hitSeq >= 0
+        && data.pendingHits is list
+        && data.pendingHits.size() <= 16
+        && (data.pendingHits.size() == 0 || data.pendingHits[0] is map)
+        && data.deathSeq is number
+        && data.deathSeq >= 0
+        && data.rtcOffer is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CoopRoomMessage
+    function isValidCoopRoomMessage(data) {
+      return data.keys().hasAll([
+          'roomCode',
+          'senderUid',
+          'senderId',
+          'senderName',
+          'text',
+          'system',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode',
+          'senderUid',
+          'senderId',
+          'senderName',
+          'text',
+          'system',
+          'createdAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && isValidId(data.senderUid)
+        && data.senderUid == request.auth.uid
+        && isValidId(data.senderId)
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 40
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 200
+        && data.system is bool
+        && data.createdAt is timestamp;
+    }
+
+    // Private Owner-Only Cloud Exile Saves
+    match /exiles/{userId} {
+      allow get: if isVerified() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidExileCloudSave(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidExileCloudSave(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'origin',
+          'level',
+          'highestAtlasTier',
+          'campaignCompleted',
+          'totalKills',
+          'exileData',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && userId == request.auth.uid;
+    }
+
+    // Online Co-op Party Lobby Directory
+    match /parties/{partyId} {
+      allow get: if isVerified()
+        && isValidId(partyId)
+        && (existing().visibility == 'public' || existing().hostUid == request.auth.uid);
+      allow list: if isVerified()
+        && ((resource.data.visibility == 'public' && resource.data.status == 'open')
+          || resource.data.hostUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(partyId)
+        && isValidCoopParty(incoming())
+        && incoming().status == 'open'
+        && incoming().memberCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(partyId)
+        && isValidCoopParty(incoming())
+        && existing().hostUid == request.auth.uid
+        && existing().status != 'closed'
+        && incoming().hostUid == existing().hostUid
+        && incoming().roomCode == existing().roomCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update live lobby state (zone, member count, open/full)
+          (incoming().status in ['open', 'full']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'zoneName',
+              'areaLevel',
+              'mode',
+              'hostLevel',
+              'memberCount',
+              'status',
+              'updatedAt'
+            ]))
+          ||
+          // Action: Close party lobby (terminal state)
+          (incoming().status == 'closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'updatedAt'
+            ]))
+        );
+      allow delete: if isVerified()
+        && isValidId(partyId)
+        && existing().hostUid == request.auth.uid;
+    }
+
+    // Serverless Co-op Rooms (GitHub Pages & Static Deployments)
+    match /coopRooms/{roomCode} {
+      allow get: if isVerified()
+        && isValidRoomCode(roomCode)
+        && (existing().status == 'open' || existing().hostUid == request.auth.uid);
+      allow list: if isVerified()
+        && ((resource.data.visibility == 'public' && resource.data.status == 'open')
+          || resource.data.hostUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidCoopRoomState(incoming())
+        && incoming().roomCode == roomCode
+        && incoming().status == 'open'
+        && incoming().memberCount == 1
+        && incoming().zoneRevision == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidRoomCode(roomCode)
+        && isValidCoopRoomState(incoming())
+        && existing().hostUid == request.auth.uid
+        && existing().status != 'closed'
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Host simulation sync & zone transitions
+          (incoming().status == 'open'
+            && incoming().zoneRevision >= existing().zoneRevision
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'zoneRevision',
+              'run',
+              'monsters',
+              'recentEvents',
+              'killsInZone',
+              'killsToBoss',
+              'bossActive',
+              'bossHp',
+              'bossMaxHp',
+              'bossPhase',
+              'exitPortalOpen',
+              'portalsRemaining',
+              'memberCount',
+              'rtcAnswers',
+              'updatedAt'
+            ]))
+          ||
+          // Action: Close room (terminal state)
+          (incoming().status == 'closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'updatedAt'
+            ]))
+        );
+      allow delete: if isVerified()
+        && isValidRoomCode(roomCode)
+        && existing().hostUid == request.auth.uid;
+
+      // Per-member synchronized state inside a serverless co-op room
+      match /members/{memberId} {
+        allow get: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberId)
+          && (existing().uid == request.auth.uid || roomIsOpen(roomCode));
+        allow list: if isVerified()
+          && isValidRoomCode(roomCode)
+          && resource.data.roomCode == roomCode
+          && (roomIsOpen(roomCode) || isRoomHost(roomCode));
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberId)
+          && isValidCoopRoomMember(incoming())
+          && incoming().memberId == memberId
+          && incoming().roomCode == roomCode
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && roomIsOpen(roomCode);
+        allow update: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberId)
+          && isValidCoopRoomMember(incoming())
+          && existing().uid == request.auth.uid
+          && incoming().uid == existing().uid
+          && incoming().memberId == existing().memberId
+          && incoming().roomCode == existing().roomCode
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'origin',
+            'level',
+            'x',
+            'y',
+            'facing',
+            'hp',
+            'maxHp',
+            'ward',
+            'maxWard',
+            'alive',
+            'primarySkillId',
+            'color',
+            'castSeq',
+            'lastCast',
+            'hitSeq',
+            'pendingHits',
+            'deathSeq',
+            'rtcOffer',
+            'updatedAt'
+          ])
+          && roomIsOpen(roomCode);
+        allow delete: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(memberId)
+          && (existing().uid == request.auth.uid || isRoomHost(roomCode));
+      }
+
+      // Immutable party chat messages inside a serverless co-op room
+      match /messages/{messageId} {
+        allow get: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && (existing().senderUid == request.auth.uid || roomIsOpen(roomCode));
+        allow list: if isVerified()
+          && isValidRoomCode(roomCode)
+          && resource.data.roomCode == roomCode
+          && (roomIsOpen(roomCode) || isRoomHost(roomCode));
+        allow create: if isVerified()
+          && isValidRoomCode(roomCode)
+          && isValidId(messageId)
+          && isValidCoopRoomMessage(incoming())
+          && incoming().roomCode == roomCode
+          && incoming().createdAt == request.time
+          && roomIsOpen(roomCode);
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

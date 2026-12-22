@@ -1,0 +1,534 @@
+{
+  "entities": {
+    "ExileCloudSave": {
+      "title": "ExileCloudSave",
+      "description": "Cloud-persisted character profile and structured ARPG save state for a signed-in player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the exile owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Public exile display name shown in co-op parties."
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["vanguard", "shadow", "occultist"],
+          "description": "Character starting origin."
+        },
+        "level": {
+          "type": "number",
+          "description": "Current character level."
+        },
+        "highestAtlasTier": {
+          "type": "number",
+          "description": "Highest Atlas map tier completed."
+        },
+        "campaignCompleted": {
+          "type": "boolean",
+          "description": "Whether the 4-Act campaign has been cleared."
+        },
+        "totalKills": {
+          "type": "number",
+          "description": "Lifetime monsters slain."
+        },
+        "exileData": {
+          "type": "object",
+          "description": "Native structured map of the player's GameState snapshot."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud save was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest cloud save update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "origin",
+        "level",
+        "highestAtlasTier",
+        "campaignCompleted",
+        "totalKills",
+        "exileData",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoopParty": {
+      "title": "CoopParty",
+      "description": "Public or invite-only online co-op party lobby listing linked to a live WebSocket or Firestore room code.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]{4,8}$",
+          "description": "Unique uppercase alphanumeric co-op room code."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "description": "Party title shown in the public co-op browser."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the party host."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name of the party host."
+        },
+        "hostOrigin": {
+          "type": "string",
+          "enum": ["vanguard", "shadow", "occultist"],
+          "description": "Host character origin."
+        },
+        "hostLevel": {
+          "type": "number",
+          "description": "Host character level."
+        },
+        "zoneName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Active Campaign zone or Atlas map name."
+        },
+        "areaLevel": {
+          "type": "number",
+          "description": "Current area level of the party instance."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["campaign", "atlas", "pinnacle"],
+          "description": "Active run mode."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"],
+          "description": "Whether the party appears in the public lobby browser."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "full", "closed"],
+          "description": "Current lobby availability state."
+        },
+        "memberCount": {
+          "type": "number",
+          "description": "Current number of connected players (1 to 4)."
+        },
+        "maxMembers": {
+          "type": "number",
+          "description": "Maximum party capacity (4)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when party was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last party lobby update."
+        }
+      },
+      "required": [
+        "roomCode",
+        "name",
+        "hostUid",
+        "hostName",
+        "hostOrigin",
+        "hostLevel",
+        "zoneName",
+        "areaLevel",
+        "mode",
+        "visibility",
+        "status",
+        "memberCount",
+        "maxMembers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoopRoomState": {
+      "title": "CoopRoomState",
+      "description": "Host-authoritative serverless co-op instance state for static deployments such as GitHub Pages.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]{4,8}$",
+          "description": "Unique uppercase alphanumeric room code."
+        },
+        "partyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "description": "Display name of the co-op party."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"],
+          "description": "Public browser visibility or invite-code only."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "closed"],
+          "description": "Lifecycle state of the serverless co-op room."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the authoritative room host."
+        },
+        "hostClientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Session member ID of the authoritative room host."
+        },
+        "zoneRevision": {
+          "type": "number",
+          "description": "Monotonic counter incremented each time the host loads a new zone or map."
+        },
+        "run": {
+          "type": "object",
+          "description": "Active Campaign zone, Atlas Map, or Pinnacle encounter definition."
+        },
+        "monsters": {
+          "type": "array",
+          "description": "Bounded list (max 24) of active synchronized monster and boss snapshots."
+        },
+        "recentEvents": {
+          "type": "array",
+          "description": "Bounded rolling ring buffer (max 16) of recent combat damage, kill, and zone-clear events."
+        },
+        "killsInZone": {
+          "type": "number",
+          "description": "Total monsters slain in the current zone."
+        },
+        "killsToBoss": {
+          "type": "number",
+          "description": "Kills required to summon the zone boss."
+        },
+        "bossActive": {
+          "type": "boolean",
+          "description": "Whether the zone or act boss is currently alive."
+        },
+        "bossHp": {
+          "type": "number",
+          "description": "Remaining boss hit points."
+        },
+        "bossMaxHp": {
+          "type": "number",
+          "description": "Maximum boss hit points."
+        },
+        "bossPhase": {
+          "type": "number",
+          "description": "Current boss encounter phase."
+        },
+        "exitPortalOpen": {
+          "type": "boolean",
+          "description": "Whether the exit portal has opened after boss defeat."
+        },
+        "portalsRemaining": {
+          "type": "number",
+          "description": "Remaining Atlas map portals (0-6) or -1 for campaign mode."
+        },
+        "memberCount": {
+          "type": "number",
+          "description": "Current number of active party members (1-4)."
+        },
+        "rtcAnswers": {
+          "type": "object",
+          "description": "Map of guest memberId to WebRTC SDP answer for direct P2P DataChannel upgrades."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest room simulation tick."
+        }
+      },
+      "required": [
+        "roomCode",
+        "partyName",
+        "visibility",
+        "status",
+        "hostUid",
+        "hostClientId",
+        "zoneRevision",
+        "run",
+        "monsters",
+        "recentEvents",
+        "killsInZone",
+        "killsToBoss",
+        "bossActive",
+        "bossHp",
+        "bossMaxHp",
+        "bossPhase",
+        "exitPortalOpen",
+        "portalsRemaining",
+        "memberCount",
+        "rtcAnswers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoopRoomMember": {
+      "title": "CoopRoomMember",
+      "description": "Per-player state document inside a serverless co-op room subcollection.",
+      "type": "object",
+      "properties": {
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique session member identifier matching the document ID."
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]{4,8}$",
+          "description": "Parent co-op room code."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player owning this member record."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Exile display name."
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["vanguard", "shadow", "occultist"],
+          "description": "Exile class origin."
+        },
+        "level": {
+          "type": "number",
+          "description": "Exile level."
+        },
+        "x": {
+          "type": "number",
+          "description": "World X coordinate."
+        },
+        "y": {
+          "type": "number",
+          "description": "World Y coordinate."
+        },
+        "facing": {
+          "type": "number",
+          "description": "Facing angle in radians."
+        },
+        "hp": {
+          "type": "number",
+          "description": "Current Life."
+        },
+        "maxHp": {
+          "type": "number",
+          "description": "Maximum Life."
+        },
+        "ward": {
+          "type": "number",
+          "description": "Current Ward."
+        },
+        "maxWard": {
+          "type": "number",
+          "description": "Maximum Ward."
+        },
+        "alive": {
+          "type": "boolean",
+          "description": "Whether the exile is currently alive."
+        },
+        "primarySkillId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Active primary skill identifier."
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "description": "Party accent hex color."
+        },
+        "castSeq": {
+          "type": "number",
+          "description": "Monotonic counter for latest skill cast visual broadcast."
+        },
+        "lastCast": {
+          "type": "object",
+          "description": "Latest skill cast visual parameters (or empty map)."
+        },
+        "hitSeq": {
+          "type": "number",
+          "description": "Monotonic counter for combat hits submitted to the room host."
+        },
+        "pendingHits": {
+          "type": "array",
+          "description": "Bounded rolling list (max 16) of recent combat hits to apply on the host."
+        },
+        "deathSeq": {
+          "type": "number",
+          "description": "Monotonic counter incremented when this exile dies in a map."
+        },
+        "rtcOffer": {
+          "type": "object",
+          "description": "Guest WebRTC SDP offer for upgrading to direct P2P DataChannels."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when member joined the room."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest member state update."
+        }
+      },
+      "required": [
+        "memberId",
+        "roomCode",
+        "uid",
+        "name",
+        "origin",
+        "level",
+        "x",
+        "y",
+        "facing",
+        "hp",
+        "maxHp",
+        "ward",
+        "maxWard",
+        "alive",
+        "primarySkillId",
+        "color",
+        "castSeq",
+        "lastCast",
+        "hitSeq",
+        "pendingHits",
+        "deathSeq",
+        "rtcOffer",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoopRoomMessage": {
+      "title": "CoopRoomMessage",
+      "description": "Immutable party chat message inside a serverless co-op room.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]{4,8}$",
+          "description": "Parent co-op room code."
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the message author."
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Session member ID or system identifier."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name of the message sender."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Chat message body."
+        },
+        "system": {
+          "type": "boolean",
+          "description": "Whether this is a system event notice."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message was sent."
+        }
+      },
+      "required": [
+        "roomCode",
+        "senderUid",
+        "senderId",
+        "senderName",
+        "text",
+        "system",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/exiles/{userId}": {
+      "schema": { "$ref": "#/entities/ExileCloudSave" },
+      "description": "Private owner-only cloud save document for each player's exile state."
+    },
+    "/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/CoopParty" },
+      "description": "Online co-op party lobby listings linking signed-in hosts to active WebSocket or Firestore co-op rooms."
+    },
+    "/coopRooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/CoopRoomState" },
+      "description": "Host-authoritative serverless co-op room snapshots for GitHub Pages and static deployments."
+    },
+    "/coopRooms/{roomCode}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/CoopRoomMember" },
+      "description": "Per-member synchronized position, health, casts, and combat hits within a serverless co-op room."
+    },
+    "/coopRooms/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CoopRoomMessage" },
+      "description": "Immutable party chat messages within a serverless co-op room."
+    }
+  }
+}

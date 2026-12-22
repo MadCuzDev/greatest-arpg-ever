@@ -6,7 +6,7 @@ import {
   generatePassiveJewel,
   nextUid,
 } from './data/items';
-import { buildCampaignRun, CAMPAIGN_ZONES, generateWaystone } from './data/atlas';
+import { buildCampaignRun, CAMPAIGN_ZONES } from './data/atlas';
 import { CurrencyId, GameState, OriginId, SkillId, SkillProgress } from './types';
 
 export const SAVE_STORAGE_KEY = 'ashen_reliquary_save_v1';
@@ -123,10 +123,14 @@ export function createInitialGameState(origin: OriginId = 'vanguard', started = 
     salvageDust: 0,
 
     unlockedCampaignIndex: 0,
+    campaignCompleted: false,
+    completedActBosses: [],
+    completedAtlasMaps: [],
+    bonusCompletedAtlasMaps: [],
     highestAtlasTier: 0,
-    atlasPointsTotal: 1,
+    atlasPointsTotal: 0,
     allocatedAtlasNodes: [],
-    waystones: [generateWaystone(1, 'normal')],
+    waystones: [],
     activeRun: buildCampaignRun(CAMPAIGN_ZONES[0]),
     pinnacleKills: 0,
     totalKills: 0,
@@ -143,11 +147,12 @@ export function createInitialGameState(origin: OriginId = 'vanguard', started = 
       {
         id: nextUid('drp'),
         timestamp: Date.now(),
-        text: `Entered ${CAMPAIGN_ZONES[0].name}`,
+        text: `Entered Act 1-1: ${CAMPAIGN_ZONES[0].name}`,
         rarity: 'waystone',
       },
     ],
 
+    movementMode: 'wasd',
     speedMultiplier: 1,
     paused: false,
     muted: false,
@@ -160,6 +165,26 @@ export function loadSavedState(): GameState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as GameState;
     if (!parsed || !parsed.origin || !parsed.skillProgress) return null;
+    if (!parsed.movementMode) parsed.movementMode = 'wasd';
+    if (typeof parsed.campaignCompleted !== 'boolean') parsed.campaignCompleted = false;
+    if (!Array.isArray(parsed.completedActBosses)) parsed.completedActBosses = [];
+    if (!Array.isArray(parsed.completedAtlasMaps)) parsed.completedAtlasMaps = [];
+    if (!Array.isArray(parsed.bonusCompletedAtlasMaps)) parsed.bonusCompletedAtlasMaps = [];
+    if (parsed.unlockedCampaignIndex >= CAMPAIGN_ZONES.length) {
+      parsed.unlockedCampaignIndex = CAMPAIGN_ZONES.length - 1;
+    }
+    if (parsed.activeRun?.mode === 'campaign') {
+      const zoneDef = CAMPAIGN_ZONES.find((z) => z.id === parsed.activeRun.zoneId);
+      if (!zoneDef) {
+        parsed.activeRun = buildCampaignRun(CAMPAIGN_ZONES[Math.min(parsed.unlockedCampaignIndex, CAMPAIGN_ZONES.length - 1)]);
+      } else {
+        parsed.activeRun.bossVariant = zoneDef.bossVariant;
+        parsed.activeRun.bossTitle = zoneDef.bossTitle;
+      }
+    } else if (parsed.activeRun?.mode === 'pinnacle') {
+      parsed.activeRun.bossVariant = 'pinnacle_sovereign';
+      parsed.activeRun.bossTitle = 'Undying Monarch of the Reliquary';
+    }
     return parsed;
   } catch {
     return null;
@@ -175,7 +200,8 @@ export function persistState(state: GameState) {
 }
 
 export function getAvailablePassivePoints(state: GameState): number {
-  // Start with 2 free passive points at Lv 1 + 1 point per level up + 1 per Act unlocked!
-  const totalEarned = 3 + (state.level - 1) + state.unlockedCampaignIndex;
+  // 2 free points at Lv 1 + 1 point per level up + 1 point per Act Boss slain (+1 bonus for finishing Act 4)
+  const actBonus = (state.completedActBosses?.length || 0) + (state.campaignCompleted ? 1 : 0);
+  const totalEarned = 3 + (state.level - 1) + actBonus;
   return Math.max(0, totalEarned - state.allocatedPassives.length);
 }

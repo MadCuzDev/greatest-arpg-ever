@@ -1,32 +1,57 @@
-import { ActiveRunTarget, BuildSnapshot, CombatHudSnapshot, CompiledSkillStats, FlaskHudState } from '../types';
+import {
+  ActiveRunTarget,
+  BossVariantId,
+  BuildSnapshot,
+  CombatHudSnapshot,
+  CompiledSkillStats,
+  DamageType,
+  FlaskHudState,
+  MovementMode,
+  OriginId,
+  SkillId,
+} from '../types';
+import {
+  CoopCastPayload,
+  CoopDamageBroadcast,
+  CoopMemberState,
+  CoopMonsterKilledBroadcast,
+  CoopMonsterSnapshot,
+} from '../coopTypes';
 import { arpgAudio } from './audio';
+
+export const WORLD_W = 2400;
+export const WORLD_H = 1800;
 
 export interface CombatEvents {
   onMonsterKilled: (info: { isRare: boolean; isMagic: boolean; isBoss: boolean; xp: number; x: number; y: number }) => void;
   onZoneCleared: (run: ActiveRunTarget) => void;
+  onEnterPortal?: (run: ActiveRunTarget) => void;
+  onMapPortalsExhausted?: (run: ActiveRunTarget) => void;
+  onInteractableOpened?: (info: { kind: WorldInteractable['kind']; label: string; x: number; y: number }) => void;
   onHudUpdate: (hud: CombatHudSnapshot) => void;
 }
 
-interface Pillar {
+export interface Pillar {
   x: number;
   y: number;
   r: number;
 }
 
-interface Brazier {
+export interface Brazier {
   x: number;
   y: number;
 }
 
-interface FloorDecal {
+export interface WorldInteractable {
+  id: number;
   x: number;
   y: number;
-  r: number;
-  color: string;
-  alpha: number;
+  kind: 'chest' | 'shrine_frenzy' | 'shrine_greed' | 'shrine_restoration';
+  label: string;
+  used: boolean;
 }
 
-interface Monster {
+export interface MonsterEntity {
   id: number;
   x: number;
   y: number;
@@ -50,12 +75,73 @@ interface Monster {
   bleedDps: number;
   bossSlamCd: number;
   bossBarrageCd: number;
+  bossSpecialCd?: number;
+  bossSpinAngle?: number;
   bossPhase: number;
+  bossVariant?: BossVariantId;
   aggroed: boolean;
+  walkPhase: number;
   label?: string;
+  serverId?: string;
+  serverTargetX?: number;
+  serverTargetY?: number;
 }
 
-interface Projectile {
+export interface RemoteAllyEntity {
+  clientId: string;
+  name: string;
+  origin: OriginId;
+  level: number;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  ward: number;
+  maxWard: number;
+  alive: boolean;
+  isHost: boolean;
+  color: string;
+  walkCycle: number;
+  swingAnim: number;
+}
+
+export interface CoopBridgeHooks {
+  onLocalState: (state: {
+    x: number;
+    y: number;
+    facing: number;
+    hp: number;
+    maxHp: number;
+    ward: number;
+    maxWard: number;
+    alive: boolean;
+    primarySkillId: SkillId;
+  }) => void;
+  onLocalCast: (cast: {
+    skillId: SkillId;
+    x: number;
+    y: number;
+    targetX: number;
+    targetY: number;
+    element: DamageType;
+    aoeMult: number;
+    projCount: number;
+    chains: number;
+    pierce: number;
+  }) => void;
+  onLocalHit: (hit: {
+    monsterId: string;
+    damage: number;
+    isCrit: boolean;
+    element: DamageType;
+  }) => void;
+  onLocalDied: () => void;
+}
+
+export interface ProjectileEntity {
   x: number;
   y: number;
   vx: number;
@@ -77,9 +163,10 @@ interface Projectile {
   secondaryColor: string;
   spinAngle: number;
   shape: 'spear' | 'dagger' | 'arrow' | 'orb' | 'enemy_bolt';
+  cosmeticOnly?: boolean;
 }
 
-interface SlashArcEffect {
+export interface SlashArcEffect {
   x: number;
   y: number;
   angle: number;
@@ -91,7 +178,7 @@ interface SlashArcEffect {
   maxLife: number;
 }
 
-interface ShockwaveEffect {
+export interface ShockwaveEffect {
   x: number;
   y: number;
   maxRadius: number;
@@ -102,14 +189,14 @@ interface ShockwaveEffect {
   pillar?: boolean;
 }
 
-interface ChainArcEffect {
+export interface ChainArcEffect {
   points: { x: number; y: number }[];
   color: string;
   life: number;
   maxLife: number;
 }
 
-interface TelegraphEffect {
+export interface TelegraphEffect {
   x: number;
   y: number;
   radius: number;
@@ -117,9 +204,11 @@ interface TelegraphEffect {
   duration: number;
   damage: number;
   color: string;
+  secondaryColor?: string;
+  pillar?: boolean;
 }
 
-interface DashGhost {
+export interface DashGhost {
   x: number;
   y: number;
   facing: number;
@@ -128,7 +217,7 @@ interface DashGhost {
   color: string;
 }
 
-interface Particle {
+export interface ParticleEffect {
   x: number;
   y: number;
   vx: number;
@@ -139,7 +228,7 @@ interface Particle {
   maxLife: number;
 }
 
-interface DamageNumber {
+export interface DamageNumberEffect {
   x: number;
   y: number;
   vy: number;
@@ -150,7 +239,7 @@ interface DamageNumber {
   maxLife: number;
 }
 
-interface LootBeam {
+export interface LootBeamEntity {
   id: number;
   x: number;
   y: number;
@@ -159,7 +248,6 @@ interface LootBeam {
   tier: 'currency' | 'rare' | 'exalted' | 'unique';
   life: number;
   maxLife: number;
-  pickedUp?: boolean;
 }
 
 interface PendingEcho {
@@ -171,64 +259,52 @@ interface PendingEcho {
   originY?: number;
 }
 
-const WORLD_W = 2400;
-const WORLD_H = 1800;
+interface PendingInteraction {
+  kind: 'loot' | 'interactable' | 'portal';
+  targetId: number;
+  x: number;
+  y: number;
+}
 
-const BIOME_PALETTES: Record<
-  ActiveRunTarget['biome'],
-  { floorA: string; floorB: string; grout: string; inlay: string; wall: string; carpet: string; torch: string; fog: string }
-> = {
-  cathedral: {
-    floorA: '#15121B',
-    floorB: '#1A1622',
-    grout: '#0B090F',
-    inlay: 'rgba(212, 168, 83, 0.22)',
-    wall: '#262030',
-    carpet: 'rgba(136, 22, 32, 0.34)',
-    torch: '#F59E0B',
-    fog: 'rgba(8, 7, 11, 0.62)',
-  },
-  ossuary: {
-    floorA: '#11151E',
-    floorB: '#161C28',
-    grout: '#080B12',
-    inlay: 'rgba(148, 163, 184, 0.22)',
-    wall: '#232B3B',
-    carpet: 'rgba(30, 64, 125, 0.28)',
-    torch: '#38BDF8',
-    fog: 'rgba(7, 10, 18, 0.64)',
-  },
-  foundry: {
-    floorA: '#1A1111',
-    floorB: '#221515',
-    grout: '#0D0707',
-    inlay: 'rgba(249, 115, 22, 0.24)',
-    wall: '#33201E',
-    carpet: 'rgba(180, 45, 22, 0.32)',
-    torch: '#F97316',
-    fog: 'rgba(15, 7, 7, 0.6)',
-  },
-  sanctum: {
-    floorA: '#18151F',
-    floorB: '#201C2A',
-    grout: '#0C0A12',
-    inlay: 'rgba(234, 179, 8, 0.26)',
-    wall: '#30293D',
-    carpet: 'rgba(161, 110, 26, 0.3)',
-    torch: '#FBBF24',
-    fog: 'rgba(11, 9, 16, 0.58)',
-  },
-  voidspire: {
-    floorA: '#130E1D',
-    floorB: '#1B142A',
-    grout: '#08050F',
-    inlay: 'rgba(192, 132, 252, 0.26)',
-    wall: '#2D2142',
-    carpet: 'rgba(107, 33, 168, 0.34)',
-    torch: '#C084FC',
-    fog: 'rgba(9, 6, 16, 0.65)',
-  },
-};
+export interface IsometricWorldSnapshot {
+  time: number;
+  biome: ActiveRunTarget['biome'];
+  layoutVersion: number;
+  origin: OriginId;
+  primarySkillColor: string;
+  px: number;
+  py: number;
+  pFacing: number;
+  walkCycle: number;
+  swingAnim: number;
+  hp: number;
+  maxHp: number;
+  ward: number;
+  maxWard: number;
+  dashInvuln: number;
+  screenShake: number;
+  mouseWorldX: number;
+  mouseWorldY: number;
+  moveClickRing: { x: number; y: number; life: number } | null;
+  portalOpen: boolean;
+  portalX: number;
+  portalY: number;
+  portalLabel: string;
+  pillars: Pillar[];
+  braziers: Brazier[];
+  interactables: WorldInteractable[];
+  monsters: MonsterEntity[];
+  projectiles: ProjectileEntity[];
+  slashArcs: SlashArcEffect[];
+  shockwaves: ShockwaveEffect[];
+  chainArcs: ChainArcEffect[];
+  telegraphs: TelegraphEffect[];
+  dashGhosts: DashGhost[];
+  particles: ParticleEffect[];
+  dmgNumbers: DamageNumberEffect[];
+  lootBeams: LootBeamEntity[];
+  remoteAllies: RemoteAllyEntity[];
+}
 
 export class ArpgCombatEngine {
   private build: BuildSnapshot;
@@ -241,10 +317,6 @@ export class ArpgCombatEngine {
   private pvx = 0;
   private pvy = 0;
   private pFacing = -Math.PI * 0.5;
-  private camX = WORLD_W * 0.5;
-  private camY = WORLD_H - 220;
-  private viewportW = 1280;
-  private viewportH = 720;
 
   private hp = 150;
   private ward = 20;
@@ -257,12 +329,24 @@ export class ArpgCombatEngine {
   private swingAnim = 0;
   private walkCycle = 0;
 
+  // Co-op Multiplayer State
+  private coopBridge: CoopBridgeHooks | null = null;
+  private coopStateSendTimer = 0;
+  private remoteAllies = new Map<string, RemoteAllyEntity>();
+  private serverMonsterIdMap = new Map<string, number>();
+
+  // Shrine buffs & Boss callout banner
+  private frenzyShrineTimer = 0;
+  private greedShrineTimer = 0;
+  private bossAbilityBanner = '';
+  private bossBannerTimer = 0;
+
   // Dash / Blink skill (Spacebar)
   private dashCd = 0;
   private readonly dashMaxCd = 2.4;
   private dashInvuln = 0;
 
-  // 4 PoE-Style Flasks (Keys 1-4, refilled by slaying monsters!)
+  // 4 PoE-Style Flasks (Keys 1-4)
   private flasks: FlaskHudState[] = [
     { id: 'life', key: '1', name: 'Crimson Life Flask', charges: 60, maxCharges: 60, activeRemaining: 0, duration: 3.0, color: '#DC2626' },
     { id: 'quicksilver', key: '2', name: 'Quicksilver Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 5.0, color: '#34D399' },
@@ -270,45 +354,49 @@ export class ArpgCombatEngine {
     { id: 'granite', key: '4', name: 'Obsidian Ward Flask', charges: 50, maxCharges: 50, activeRemaining: 0, duration: 4.5, color: '#60A5FA' },
   ];
 
-  // Manual Input State (PoE Mouse + WASD Hybrid!)
+  // Control State
   private autoPilot = false;
+  private movementMode: MovementMode = 'wasd';
   private keysDown = new Set<string>();
-  private mouseScreenX = 640;
-  private mouseScreenY = 360;
   private mouseWorldX = WORLD_W * 0.5;
-  private mouseWorldY = WORLD_H - 320;
+  private mouseWorldY = WORLD_H - 360;
   private leftMouseDown = false;
   private rightMouseDown = false;
   private moveTarget: { x: number; y: number } | null = null;
+  private pendingInteraction: PendingInteraction | null = null;
   private moveClickRing: { x: number; y: number; life: number } | null = null;
 
   // Dungeon Geometry
+  private layoutVersion = 1;
   private pillars: Pillar[] = [];
   private braziers: Brazier[] = [];
-  private decals: FloorDecal[] = [];
+  private interactables: WorldInteractable[] = [];
 
   // Entities & Effects
-  private monsters: Monster[] = [];
-  private projectiles: Projectile[] = [];
+  private monsters: MonsterEntity[] = [];
+  private projectiles: ProjectileEntity[] = [];
   private slashArcs: SlashArcEffect[] = [];
   private shockwaves: ShockwaveEffect[] = [];
   private chainArcs: ChainArcEffect[] = [];
   private telegraphs: TelegraphEffect[] = [];
   private dashGhosts: DashGhost[] = [];
-  private particles: Particle[] = [];
-  private dmgNumbers: DamageNumber[] = [];
-  private lootBeams: LootBeam[] = [];
+  private particles: ParticleEffect[] = [];
+  private dmgNumbers: DamageNumberEffect[] = [];
+  private lootBeams: LootBeamEntity[] = [];
   private pendingEchoes: PendingEcho[] = [];
 
   private nextMonsterId = 1;
   private nextLootId = 1;
+  private nextInteractableId = 1;
   private spawnTimer = 0.5;
   private killsInZone = 0;
   private bossSpawned = false;
   private portalOpen = false;
   private portalX = WORLD_W * 0.5;
-  private portalY = 230;
+  private portalY = 250;
   private portalTransitionTimer = 0;
+  private portalTriggered = false;
+  private portalsRemaining: number | null = null;
 
   private screenShake = 0;
   private damageHistory: { t: number; dmg: number }[] = [];
@@ -316,25 +404,28 @@ export class ArpgCombatEngine {
   private hudTimer = 0;
   private zoneClears = 0;
   private deaths = 0;
-  private exileAction = 'Ready — WASD or Click to move';
+  private exileAction = 'WASD to Move · Left-Click to Attack or Loot';
   private paused = false;
   private speedMult: 1 | 2 = 1;
 
-  constructor(build: BuildSnapshot, run: ActiveRunTarget, events: CombatEvents) {
+  constructor(build: BuildSnapshot, run: ActiveRunTarget, events: CombatEvents, movementMode: MovementMode = 'wasd') {
     this.build = build;
     this.run = run;
     this.events = events;
+    this.movementMode = movementMode;
     this.hp = build.maxLife;
     this.ward = build.maxWard;
+    this.portalsRemaining = run.mode === 'campaign' ? null : run.portalsRemaining ?? 6;
     this.buildDungeonLayout();
     this.spawnDungeonPacks();
   }
 
-  // === INPUT API CALLED FROM REACT CANVAS COMPONENT ===
+  // === INPUT & SETTINGS API ===
   setAutoPilot(enabled: boolean) {
     this.autoPilot = enabled;
     if (enabled) {
       this.moveTarget = null;
+      this.pendingInteraction = null;
     }
   }
 
@@ -342,14 +433,22 @@ export class ArpgCombatEngine {
     return this.autoPilot;
   }
 
+  setMovementMode(mode: MovementMode) {
+    this.movementMode = mode;
+    this.moveTarget = null;
+    this.pendingInteraction = null;
+  }
+
   setKey(code: string, down: boolean) {
     if (down) {
       this.keysDown.add(code);
-      if (code === 'Space') this.triggerDash();
-      if (code === 'Digit1') this.useFlask(0);
-      if (code === 'Digit2') this.useFlask(1);
-      if (code === 'Digit3') this.useFlask(2);
-      if (code === 'Digit4') this.useFlask(3);
+      if (!this.paused) {
+        if (code === 'Space') this.triggerDash();
+        if (code === 'Digit1') this.useFlask(0);
+        if (code === 'Digit2') this.useFlask(1);
+        if (code === 'Digit3') this.useFlask(2);
+        if (code === 'Digit4') this.useFlask(3);
+      }
     } else {
       this.keysDown.delete(code);
     }
@@ -361,62 +460,98 @@ export class ArpgCombatEngine {
     this.rightMouseDown = false;
   }
 
-  setPointerPosition(screenX: number, screenY: number) {
-    this.mouseScreenX = screenX;
-    this.mouseScreenY = screenY;
-    this.syncMouseWorld();
+  setMouseWorld(wx: number, wy: number) {
+    this.mouseWorldX = Math.max(40, Math.min(WORLD_W - 40, wx));
+    this.mouseWorldY = Math.max(40, Math.min(WORLD_H - 40, wy));
   }
 
-  private syncMouseWorld() {
-    this.mouseWorldX = this.camX - this.viewportW * 0.5 + this.mouseScreenX;
-    this.mouseWorldY = this.camY - this.viewportH * 0.5 + this.mouseScreenY;
-  }
-
-  handleMouseDown(button: number, screenX: number, screenY: number, shiftKey: boolean) {
-    this.setPointerPosition(screenX, screenY);
+  /**
+   * Handle mouse press using exact 3D-raycast world coordinates AND optional hit loot/interactable ID from projected screen labels!
+   */
+  handleWorldMouseDown(
+    button: number,
+    wx: number,
+    wy: number,
+    shiftKey: boolean,
+    clickedLootId: number | null,
+    clickedInteractableId: number | null,
+    clickedPortal: boolean
+  ) {
+    if (this.paused) return;
+    this.setMouseWorld(wx, wy);
 
     if (button === 0) {
       this.leftMouseDown = true;
 
-      // Check if clicking directly on a ground loot label to scoop it up with chime!
-      for (let i = this.lootBeams.length - 1; i >= 0; i--) {
-        const lb = this.lootBeams[i];
-        if (Math.abs(this.mouseWorldX - lb.x) < 72 && Math.abs(this.mouseWorldY - (lb.y - 16)) < 20) {
-          this.lootBeams.splice(i, 1);
-          arpgAudio.playLootBeam('currency');
-          this.dmgNumbers.push({
-            x: lb.x,
-            y: lb.y - 20,
-            vy: -32,
-            text: `Looted ${lb.label}`,
-            color: lb.color,
-            isCrit: false,
-            life: 0,
-            maxLife: 0.75,
-          });
+      // 1. Clicking Loot -> Walk to loot & collect (works in BOTH WASD and Mouse mode!)
+      if (clickedLootId !== null) {
+        const lb = this.lootBeams.find((l) => l.id === clickedLootId);
+        if (lb) {
+          this.pendingInteraction = { kind: 'loot', targetId: lb.id, x: lb.x, y: lb.y };
+          this.moveTarget = { x: lb.x, y: lb.y };
+          this.moveClickRing = { x: lb.x, y: lb.y, life: 0.35 };
           return;
         }
       }
 
-      // Check if clicking the open Portal
-      if (this.portalOpen && Math.hypot(this.mouseWorldX - this.portalX, this.mouseWorldY - this.portalY) < 55) {
+      // 2. Clicking Interactable (Chest / Shrine) -> Walk to & activate (works in BOTH modes!)
+      if (clickedInteractableId !== null) {
+        const inter = this.interactables.find((it) => it.id === clickedInteractableId && !it.used);
+        if (inter) {
+          this.pendingInteraction = { kind: 'interactable', targetId: inter.id, x: inter.x, y: inter.y };
+          this.moveTarget = { x: inter.x, y: inter.y };
+          this.moveClickRing = { x: inter.x, y: inter.y, life: 0.35 };
+          return;
+        }
+      }
+
+      // 3. Clicking Open Portal -> Walk into portal (works in BOTH modes!)
+      if (this.portalOpen && (clickedPortal || Math.hypot(wx - this.portalX, wy - this.portalY) < 62)) {
+        this.pendingInteraction = { kind: 'portal', targetId: 0, x: this.portalX, y: this.portalY };
         this.moveTarget = { x: this.portalX, y: this.portalY };
         this.moveClickRing = { x: this.portalX, y: this.portalY, life: 0.35 };
         return;
       }
 
-      // Check if clicking on a monster or holding Shift -> Cast Primary Skill at cursor!
-      const clickedMonster = this.findMonsterNear(this.mouseWorldX, this.mouseWorldY, 36);
-      if (shiftKey || clickedMonster) {
+      // Also check direct ground proximity to loot or unused interactable in 3D space
+      for (const lb of this.lootBeams) {
+        if (Math.hypot(wx - lb.x, wy - lb.y) < 36) {
+          this.pendingInteraction = { kind: 'loot', targetId: lb.id, x: lb.x, y: lb.y };
+          this.moveTarget = { x: lb.x, y: lb.y };
+          this.moveClickRing = { x: lb.x, y: lb.y, life: 0.35 };
+          return;
+        }
+      }
+      for (const inter of this.interactables) {
+        if (!inter.used && Math.hypot(wx - inter.x, wy - inter.y) < 42) {
+          this.pendingInteraction = { kind: 'interactable', targetId: inter.id, x: inter.x, y: inter.y };
+          this.moveTarget = { x: inter.x, y: inter.y };
+          this.moveClickRing = { x: inter.x, y: inter.y, life: 0.35 };
+          return;
+        }
+      }
+
+      // 4. Movement Mode split:
+      // - WASD Mode: Left-click NEVER moves you on empty ground — it casts Primary Skill toward cursor!
+      // - Mouse Mode: Left-click moves to ground (unless Shift or directly clicking a monster).
+      if (this.movementMode === 'wasd') {
+        this.pendingInteraction = null;
         this.moveTarget = null;
         this.tryCastPrimary(this.mouseWorldX, this.mouseWorldY);
       } else {
-        // Classic PoE Click-to-Move!
-        this.moveTarget = {
-          x: Math.max(70, Math.min(WORLD_W - 70, this.mouseWorldX)),
-          y: Math.max(70, Math.min(WORLD_H - 70, this.mouseWorldY)),
-        };
-        this.moveClickRing = { x: this.moveTarget.x, y: this.moveTarget.y, life: 0.35 };
+        const clickedMonster = this.findMonsterNear(this.mouseWorldX, this.mouseWorldY, 38);
+        if (shiftKey || clickedMonster) {
+          this.pendingInteraction = null;
+          this.moveTarget = null;
+          this.tryCastPrimary(this.mouseWorldX, this.mouseWorldY);
+        } else {
+          this.pendingInteraction = null;
+          this.moveTarget = {
+            x: Math.max(70, Math.min(WORLD_W - 70, this.mouseWorldX)),
+            y: Math.max(70, Math.min(WORLD_H - 70, this.mouseWorldY)),
+          };
+          this.moveClickRing = { x: this.moveTarget.x, y: this.moveTarget.y, life: 0.35 };
+        }
       }
     } else if (button === 2) {
       this.rightMouseDown = true;
@@ -429,19 +564,47 @@ export class ArpgCombatEngine {
     if (button === 2) this.rightMouseDown = false;
   }
 
-  triggerDash() {
-    if (this.dashCd > 0) return;
-    this.dashCd = this.dashMaxCd;
-    this.dashInvuln = 0.32;
-    this.moveTarget = null;
+  /**
+   * Isometric screen-aligned WASD vector!
+   * Because the 3D isometric camera sits at (+offset, +height, +offset) looking toward (-1, 0, -1):
+   *  - Screen UP (W)    = (-0.707, -0.707) in (X, Y) world plane
+   *  - Screen DOWN (S)  = (+0.707, +0.707)
+   *  - Screen RIGHT (D) = (+0.707, -0.707)
+   *  - Screen LEFT (A)  = (-0.707, +0.707)
+   */
+  private getIsometricWasdVector(): { x: number; y: number } {
+    let sx = 0; // screen right
+    let sy = 0; // screen down
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) sy -= 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) sy += 1;
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) sx -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) sx += 1;
+    if (sx === 0 && sy === 0) return { x: 0, y: 0 };
 
-    // Dash toward cursor (or WASD direction if moving)
+    // Project screen (sx, sy) onto isometric world (wx, wy)
+    let wx = sx + sy;
+    let wy = sy - sx;
+    const len = Math.hypot(wx, wy) || 1;
+    wx /= len;
+    wy /= len;
+    return { x: wx, y: wy };
+  }
+
+  triggerDash() {
+    if (this.dashCd > 0 || this.paused) return;
+    this.dashCd = this.dashMaxCd;
+    this.dashInvuln = 0.34;
+    this.moveTarget = null;
+    this.pendingInteraction = null;
+
     let dx = this.mouseWorldX - this.px;
     let dy = this.mouseWorldY - this.py;
-    const wasd = this.getWasdVector();
-    if (wasd.x !== 0 || wasd.y !== 0) {
-      dx = wasd.x;
-      dy = wasd.y;
+    if (this.movementMode === 'wasd') {
+      const wasd = this.getIsometricWasdVector();
+      if (wasd.x !== 0 || wasd.y !== 0) {
+        dx = wasd.x;
+        dy = wasd.y;
+      }
     }
     const ang = Math.atan2(dy, dx);
     this.pFacing = ang;
@@ -480,6 +643,7 @@ export class ArpgCombatEngine {
   }
 
   useFlask(index: number) {
+    if (this.paused) return;
     const fl = this.flasks[index];
     if (!fl || fl.charges < 20) return;
     fl.charges = Math.max(0, fl.charges - 20);
@@ -488,14 +652,14 @@ export class ArpgCombatEngine {
     if (fl.id === 'life') {
       const instantHeal = Math.round(this.build.maxLife * 0.42);
       this.hp = Math.min(this.build.maxLife, this.hp + instantHeal);
-      this.dmgNumbers.push({ x: this.px, y: this.py - 28, vy: -36, text: `+${instantHeal} Life`, color: '#4ADE80', isCrit: false, life: 0, maxLife: 0.7 });
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: `+${instantHeal} Life`, color: '#4ADE80', isCrit: false, life: 0, maxLife: 0.75 });
     } else if (fl.id === 'granite') {
       this.ward = Math.max(this.ward, Math.round(this.build.maxWard + this.build.maxLife * 0.22));
-      this.dmgNumbers.push({ x: this.px, y: this.py - 28, vy: -36, text: 'Obsidian Ward', color: '#60A5FA', isCrit: false, life: 0, maxLife: 0.7 });
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: 'Obsidian Ward', color: '#60A5FA', isCrit: false, life: 0, maxLife: 0.75 });
     } else if (fl.id === 'quicksilver') {
-      this.dmgNumbers.push({ x: this.px, y: this.py - 28, vy: -36, text: 'Quicksilver Haste', color: '#34D399', isCrit: false, life: 0, maxLife: 0.7 });
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: 'Quicksilver Haste', color: '#34D399', isCrit: false, life: 0, maxLife: 0.75 });
     } else if (fl.id === 'diamond') {
-      this.dmgNumbers.push({ x: this.px, y: this.py - 28, vy: -36, text: 'Diamond Fury', color: '#FBBF24', isCrit: false, life: 0, maxLife: 0.7 });
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -36, text: 'Diamond Fury', color: '#FBBF24', isCrit: false, life: 0, maxLife: 0.75 });
     }
 
     this.shockwaves.push({
@@ -510,22 +674,7 @@ export class ArpgCombatEngine {
     arpgAudio.playForge(false);
   }
 
-  private getWasdVector(): { x: number; y: number } {
-    let x = 0;
-    let y = 0;
-    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) y -= 1;
-    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) y += 1;
-    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) x -= 1;
-    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) x += 1;
-    if (x !== 0 && y !== 0) {
-      const inv = 1 / Math.SQRT2;
-      x *= inv;
-      y *= inv;
-    }
-    return { x, y };
-  }
-
-  private findMonsterNear(wx: number, wy: number, pad: number): Monster | null {
+  private findMonsterNear(wx: number, wy: number, pad: number): MonsterEntity | null {
     for (const m of this.monsters) {
       if (Math.hypot(m.x - wx, m.y - wy) <= m.radius + pad) return m;
     }
@@ -533,16 +682,17 @@ export class ArpgCombatEngine {
   }
 
   private buildDungeonLayout() {
+    this.layoutVersion += 1;
     this.pillars = [];
     this.braziers = [];
-    this.decals = [];
+    this.interactables = [];
 
-    // Grand gothic cathedral nave columns flanking the central crimson carpet leading north to the Boss Sanctum!
+    // Grand gothic cathedral nave columns flanking the crimson carpet
     const colXs = [WORLD_W * 0.5 - 240, WORLD_W * 0.5 + 240];
     for (let y = 340; y <= WORLD_H - 300; y += 260) {
       for (const x of colXs) {
         this.pillars.push({ x, y, r: 28 });
-        this.braziers.push({ x: x + (x < WORLD_W * 0.5 ? 44 : -44), y });
+        this.braziers.push({ x: x + (x < WORLD_W * 0.5 ? 46 : -46), y });
       }
     }
 
@@ -562,6 +712,101 @@ export class ArpgCombatEngine {
         y: 250 + Math.sin(ang) * 145,
       });
     }
+
+    // Clickable Interactable Reliquary Chests & Shrines across the cathedral!
+    this.interactables = [
+      {
+        id: this.nextInteractableId++,
+        x: WORLD_W * 0.5 - 125,
+        y: WORLD_H - 420,
+        kind: 'chest',
+        label: 'Gilded Reliquary Chest',
+        used: false,
+      },
+      {
+        id: this.nextInteractableId++,
+        x: WORLD_W * 0.5 + 370,
+        y: WORLD_H - 680,
+        kind: 'shrine_frenzy',
+        label: 'Shrine of Frenzy',
+        used: false,
+      },
+      {
+        id: this.nextInteractableId++,
+        x: WORLD_W * 0.5 - 380,
+        y: WORLD_H * 0.5,
+        kind: 'shrine_greed',
+        label: 'Shrine of Reliquary Greed',
+        used: false,
+      },
+      {
+        id: this.nextInteractableId++,
+        x: WORLD_W * 0.5 + 360,
+        y: 620,
+        kind: 'shrine_restoration',
+        label: 'Shrine of Restoration',
+        used: false,
+      },
+      {
+        id: this.nextInteractableId++,
+        x: WORLD_W * 0.5 - 150,
+        y: 520,
+        kind: 'chest',
+        label: 'Ornate Vault Strongbox',
+        used: false,
+      },
+    ];
+  }
+
+  private activateInteractable(inter: WorldInteractable) {
+    if (inter.used) return;
+    inter.used = true;
+    arpgAudio.playLootBeam(inter.kind === 'chest' ? 'exalted' : 'unique');
+
+    this.shockwaves.push({
+      x: inter.x,
+      y: inter.y,
+      maxRadius: 95,
+      color: inter.kind === 'shrine_restoration' ? '#34D399' : '#D4A853',
+      secondaryColor: '#FFFFFF',
+      life: 0,
+      maxLife: 0.42,
+    });
+
+    if (inter.kind === 'shrine_frenzy') {
+      this.frenzyShrineTimer = 14;
+      this.dmgNumbers.push({ x: inter.x, y: inter.y, vy: -38, text: 'Frenzy Shrine (+40% Speed & Dmg)', color: '#F97316', isCrit: true, life: 0, maxLife: 1.2 });
+    } else if (inter.kind === 'shrine_greed') {
+      this.greedShrineTimer = 18;
+      this.dmgNumbers.push({ x: inter.x, y: inter.y, vy: -38, text: 'Greed Shrine (Bonus Drops!)', color: '#FBBF24', isCrit: true, life: 0, maxLife: 1.2 });
+    } else if (inter.kind === 'shrine_restoration') {
+      this.hp = this.build.maxLife;
+      this.ward = this.build.maxWard;
+      for (const fl of this.flasks) fl.charges = fl.maxCharges;
+      this.dmgNumbers.push({ x: inter.x, y: inter.y, vy: -38, text: 'Full Life, Ward & Flasks!', color: '#34D399', isCrit: true, life: 0, maxLife: 1.2 });
+    } else {
+      this.dmgNumbers.push({ x: inter.x, y: inter.y, vy: -38, text: 'Opened Reliquary Chest!', color: '#D4A853', isCrit: true, life: 0, maxLife: 1.1 });
+    }
+
+    this.events.onInteractableOpened?.({ kind: inter.kind, label: inter.label, x: inter.x, y: inter.y });
+  }
+
+  private collectLootById(id: number) {
+    const idx = this.lootBeams.findIndex((l) => l.id === id);
+    if (idx === -1) return;
+    const lb = this.lootBeams[idx];
+    this.lootBeams.splice(idx, 1);
+    arpgAudio.playLootBeam('currency');
+    this.dmgNumbers.push({
+      x: lb.x,
+      y: lb.y,
+      vy: -34,
+      text: `Looted ${lb.label}`,
+      color: lb.color,
+      isCrit: false,
+      life: 0,
+      maxLife: 0.85,
+    });
   }
 
   private collidesPillar(x: number, y: number, radius: number): boolean {
@@ -599,12 +844,14 @@ export class ArpgCombatEngine {
 
   setRun(run: ActiveRunTarget) {
     this.run = run;
+    this.portalsRemaining = run.mode === 'campaign' ? null : run.portalsRemaining ?? 6;
     this.resetChamber(true);
   }
 
   setControls(paused: boolean, speedMult: 1 | 2) {
     this.paused = paused;
     this.speedMult = speedMult;
+    if (paused) this.clearInputs();
   }
 
   spawnLootVisual(x: number, y: number, label: string, tier: 'currency' | 'rare' | 'exalted' | 'unique') {
@@ -624,7 +871,7 @@ export class ArpgCombatEngine {
       label,
       tier,
       life: 0,
-      maxLife: tier === 'unique' || tier === 'exalted' ? 14 : 8,
+      maxLife: tier === 'unique' || tier === 'exalted' ? 24 : 14,
     });
     arpgAudio.playLootBeam(tier);
   }
@@ -634,16 +881,17 @@ export class ArpgCombatEngine {
     this.projectiles = [];
     this.telegraphs = [];
     this.pendingEchoes = [];
-    this.decals = [];
     this.killsInZone = 0;
     this.bossSpawned = false;
+    this.bossAbilityBanner = '';
+    this.bossBannerTimer = 0;
     this.portalOpen = false;
     this.portalTransitionTimer = 0;
+    this.portalTriggered = false;
     this.px = WORLD_W * 0.5;
     this.py = WORLD_H - 210;
-    this.camX = this.px;
-    this.camY = this.py;
     this.moveTarget = null;
+    this.pendingInteraction = null;
     if (fullHeal) {
       this.hp = this.build.maxLife;
       this.ward = this.build.maxWard;
@@ -659,11 +907,352 @@ export class ArpgCombatEngine {
       life: 0,
       maxLife: 0.5,
     });
-    this.spawnDungeonPacks();
+    this.serverMonsterIdMap.clear();
+    if (!this.coopBridge) {
+      this.spawnDungeonPacks();
+    }
+  }
+
+  public setCoopBridge(bridge: CoopBridgeHooks | null) {
+    const wasCoop = Boolean(this.coopBridge);
+    this.coopBridge = bridge;
+    if (!bridge) {
+      this.remoteAllies.clear();
+      this.serverMonsterIdMap.clear();
+      if (wasCoop) {
+        this.resetChamber(false);
+      }
+    } else {
+      // Clear local solo monsters so authoritative server monsters take over seamlessly
+      this.monsters = [];
+      this.serverMonsterIdMap.clear();
+      this.bossSpawned = false;
+      this.portalOpen = false;
+      this.portalTriggered = false;
+    }
+  }
+
+  public applyCoopRoomTick(
+    tick: {
+      members: CoopMemberState[];
+      monsters: CoopMonsterSnapshot[];
+      killsInZone: number;
+      killsToBoss: number;
+      bossActive: boolean;
+      exitPortalOpen: boolean;
+      portalsRemaining: number | null;
+    },
+    localClientId: string | null
+  ) {
+    this.killsInZone = tick.killsInZone;
+    this.bossSpawned = tick.bossActive || tick.exitPortalOpen;
+    this.portalsRemaining = tick.portalsRemaining;
+
+    if (tick.exitPortalOpen && !this.portalOpen) {
+      this.portalOpen = true;
+      this.portalX = WORLD_W * 0.5;
+      this.portalY = 340;
+      this.portalTransitionTimer = 0;
+      this.portalTriggered = false;
+      this.shockwaves.push({
+        x: this.portalX,
+        y: this.portalY,
+        maxRadius: 160,
+        color: '#38BDF8',
+        secondaryColor: '#D4A853',
+        life: 0,
+        maxLife: 0.65,
+      });
+    } else if (!tick.exitPortalOpen) {
+      this.portalOpen = false;
+      this.portalTriggered = false;
+    }
+
+    // Reconcile remote teammates
+    const activeAllyIds = new Set<string>();
+    for (const mem of tick.members) {
+      if (mem.clientId === localClientId) continue;
+      activeAllyIds.add(mem.clientId);
+      const existing = this.remoteAllies.get(mem.clientId);
+      if (!existing) {
+        this.remoteAllies.set(mem.clientId, {
+          clientId: mem.clientId,
+          name: mem.name,
+          origin: mem.origin,
+          level: mem.level,
+          x: mem.x,
+          y: mem.y,
+          targetX: mem.x,
+          targetY: mem.y,
+          facing: mem.facing,
+          hp: mem.hp,
+          maxHp: mem.maxHp,
+          ward: mem.ward,
+          maxWard: mem.maxWard,
+          alive: mem.alive,
+          isHost: mem.isHost,
+          color: mem.color,
+          walkCycle: 0,
+          swingAnim: 0,
+        });
+      } else {
+        existing.name = mem.name;
+        existing.origin = mem.origin;
+        existing.level = mem.level;
+        existing.targetX = mem.x;
+        existing.targetY = mem.y;
+        existing.facing = mem.facing;
+        existing.hp = mem.hp;
+        existing.maxHp = mem.maxHp;
+        existing.ward = mem.ward;
+        existing.maxWard = mem.maxWard;
+        existing.alive = mem.alive;
+        existing.isHost = mem.isHost;
+        existing.color = mem.color;
+      }
+    }
+    for (const id of this.remoteAllies.keys()) {
+      if (!activeAllyIds.has(id)) this.remoteAllies.delete(id);
+    }
+
+    // Reconcile server-authoritative monsters & bosses
+    const seenServerIds = new Set<string>();
+    const lvl = this.run.areaLevel;
+    const baseDmg = Math.round(7.5 * Math.pow(1.115, lvl - 1) * this.run.monsterDamageMult);
+
+    for (const sm of tick.monsters) {
+      seenServerIds.add(sm.id);
+      let numId = this.serverMonsterIdMap.get(sm.id);
+      if (numId === undefined) {
+        numId = this.nextMonsterId++;
+        this.serverMonsterIdMap.set(sm.id, numId);
+      }
+      const existing = this.monsters.find((m) => m.serverId === sm.id);
+      const mappedArch: MonsterEntity['archetype'] =
+        sm.isBoss
+          ? 'boss'
+          : sm.archetype === 'brute'
+            ? 'golem'
+            : sm.archetype === 'wraith'
+              ? 'knight'
+              : sm.archetype === 'cultist'
+                ? 'cultist'
+                : 'skeleton';
+      const rarity: MonsterEntity['rarity'] = sm.isBoss
+        ? 'boss'
+        : sm.isRare
+          ? 'rare'
+          : sm.isMagic
+            ? 'magic'
+            : 'normal';
+
+      if (!existing) {
+        this.monsters.push({
+          id: numId,
+          serverId: sm.id,
+          x: sm.x,
+          y: sm.y,
+          serverTargetX: sm.x,
+          serverTargetY: sm.y,
+          vx: 0,
+          vy: 0,
+          facing: Math.PI * 0.5,
+          radius: sm.radius,
+          hp: sm.hp,
+          maxHp: sm.maxHp,
+          damage: Math.round(baseDmg * (sm.isBoss ? 2.1 : sm.isRare ? 1.5 : sm.isMagic ? 1.2 : 1)),
+          speed: 82,
+          rarity,
+          archetype: mappedArch,
+          attackCd: 0.9 + Math.random() * 0.6,
+          hitFlash: 0,
+          igniteTimer: 0,
+          igniteDps: 0,
+          shockTimer: 0,
+          chillTimer: 0,
+          bleedTimer: 0,
+          bleedDps: 0,
+          bossSlamCd: 2.8,
+          bossBarrageCd: 3.6,
+          bossSpecialCd: 7.5,
+          bossSpinAngle: 0,
+          bossPhase: sm.bossPhase || 1,
+          bossVariant: sm.bossVariant || (sm.isBoss ? this.run.bossVariant : undefined),
+          aggroed: true,
+          walkPhase: Math.random() * Math.PI * 2,
+          label: sm.name,
+        });
+      } else {
+        existing.serverTargetX = sm.x;
+        existing.serverTargetY = sm.y;
+        existing.hp = sm.hp;
+        existing.maxHp = sm.maxHp;
+        existing.bossPhase = sm.bossPhase || 1;
+        if (sm.bossVariant) existing.bossVariant = sm.bossVariant;
+      }
+    }
+
+    for (let i = this.monsters.length - 1; i >= 0; i--) {
+      const m = this.monsters[i];
+      if (m.serverId && !seenServerIds.has(m.serverId)) {
+        this.serverMonsterIdMap.delete(m.serverId);
+        this.monsters.splice(i, 1);
+      }
+    }
+  }
+
+  public applyRemoteCast(cast: CoopCastPayload) {
+    const ally = this.remoteAllies.get(cast.clientId);
+    if (ally) {
+      ally.swingAnim = 1;
+      ally.facing = Math.atan2(cast.targetY - cast.y, cast.targetX - cast.x);
+    }
+    const baseAngle = Math.atan2(cast.targetY - cast.y, cast.targetX - cast.x);
+    const col =
+      cast.element === 'fire'
+        ? '#F97316'
+        : cast.element === 'cold'
+          ? '#38BDF8'
+          : cast.element === 'lightning'
+            ? '#60A5FA'
+            : cast.element === 'chaos'
+              ? '#C084FC'
+              : '#FDE047';
+
+    if (cast.skillId === 'cinder_cleave') {
+      this.slashArcs.push({
+        x: cast.x,
+        y: cast.y,
+        angle: baseAngle,
+        radius: 105 * cast.aoeMult,
+        fullRing: false,
+        color: col,
+        secondaryColor: '#FDE68A',
+        life: 0,
+        maxLife: 0.24,
+      });
+      return;
+    }
+
+    if (cast.skillId === 'rift_nova') {
+      this.shockwaves.push({
+        x: cast.x,
+        y: cast.y,
+        maxRadius: 125 * cast.aoeMult,
+        color: col,
+        secondaryColor: '#E879F9',
+        life: 0,
+        maxLife: 0.36,
+      });
+      return;
+    }
+
+    if (cast.skillId === 'solar_judgement') {
+      this.shockwaves.push({
+        x: cast.targetX,
+        y: cast.targetY,
+        maxRadius: 115 * cast.aoeMult,
+        color: '#FDE047',
+        secondaryColor: '#F59E0B',
+        life: 0,
+        maxLife: 0.45,
+        pillar: true,
+      });
+      return;
+    }
+
+    // Cosmetic ally projectiles (Tempest Lance, Sanguine Blades, Gale Barrage)
+    const count = Math.max(1, Math.min(7, cast.projCount));
+    const shape: ProjectileEntity['shape'] =
+      cast.skillId === 'tempest_lance'
+        ? 'spear'
+        : cast.skillId === 'sanguine_blades'
+          ? 'dagger'
+          : 'arrow';
+    for (let i = 0; i < count; i++) {
+      const spread = count > 1 ? -0.35 + (0.7 * i) / (count - 1) : 0;
+      const ang = baseAngle + spread;
+      this.projectiles.push({
+        x: cast.x + Math.cos(ang) * 16,
+        y: cast.y + Math.sin(ang) * 16,
+        vx: Math.cos(ang) * 600,
+        vy: Math.sin(ang) * 600,
+        radius: 6,
+        skill: this.build.primarySkill,
+        fromPlayer: true,
+        cosmeticOnly: true,
+        damage: 0,
+        isCrit: false,
+        pierceLeft: 0,
+        chainLeft: 0,
+        forkLeft: 0,
+        returning: false,
+        canReturn: false,
+        hitIds: new Set<number>(),
+        life: 0,
+        maxLife: 0.65,
+        color: col,
+        secondaryColor: '#FFFFFF',
+        spinAngle: ang,
+        shape,
+      });
+    }
+  }
+
+  public applyCoopDamage(hit: CoopDamageBroadcast, localClientId: string | null) {
+    const mob = this.monsters.find((m) => m.serverId === hit.monsterId);
+    if (mob) {
+      mob.hp = hit.remainingHp;
+      mob.hitFlash = 0.12;
+    }
+    if (hit.attackerId !== localClientId && this.dmgNumbers.length < 48) {
+      this.dmgNumbers.push({
+        x: hit.x + (Math.random() - 0.5) * 18,
+        y: hit.y,
+        vy: hit.isCrit ? -54 : -34,
+        text: hit.isCrit ? `${this.formatNum(hit.damage)}!` : this.formatNum(hit.damage),
+        color: hit.isCrit ? '#38BDF8' : '#A5F3FC',
+        isCrit: hit.isCrit,
+        life: 0,
+        maxLife: 0.52,
+      });
+    }
+  }
+
+  public applyCoopMonsterKilled(kill: CoopMonsterKilledBroadcast) {
+    const idx = this.monsters.findIndex((m) => m.serverId === kill.monsterId);
+    if (idx !== -1) {
+      this.monsters.splice(idx, 1);
+    }
+    this.serverMonsterIdMap.delete(kill.monsterId);
+    this.killsInZone = kill.killsInZone;
+
+    const chargeGain = kill.isBoss ? 35 : kill.isRare ? 12 : kill.isMagic ? 6 : 3;
+    for (const fl of this.flasks) {
+      fl.charges = Math.min(fl.maxCharges, fl.charges + chargeGain);
+    }
+
+    for (let i = 0; i < (kill.isBoss ? 26 : 10); i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 55 + Math.random() * 175;
+      this.particles.push({
+        x: kill.x,
+        y: kill.y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        size: kill.isBoss ? 4.8 : 2.8,
+        color: kill.isBoss ? '#F59E0B' : '#F97316',
+        life: 0,
+        maxLife: 0.4 + Math.random() * 0.22,
+      });
+    }
+    if (kill.isBoss) {
+      this.screenShake = Math.max(this.screenShake, 8);
+      arpgAudio.playExplode();
+    }
   }
 
   private spawnDungeonPacks() {
-    // Populate 8 rich monster packs spread across the nave and side chambers so exploration feels authentically PoE!
     const packSpots: [number, number][] = [
       [WORLD_W * 0.5, WORLD_H - 540],
       [WORLD_W * 0.5 - 390, WORLD_H - 520],
@@ -693,8 +1282,8 @@ export class ArpgCombatEngine {
     for (let i = 0; i < count; i++) {
       const isRare = hasRare && i === 0;
       const isMagic = isMagicPack && i < 3;
-      const rarity: Monster['rarity'] = isRare ? 'rare' : isMagic ? 'magic' : 'normal';
-      const archetypes: Monster['archetype'][] = ['skeleton', 'cultist', 'knight', 'golem'];
+      const rarity: MonsterEntity['rarity'] = isRare ? 'rare' : isMagic ? 'magic' : 'normal';
+      const archetypes: MonsterEntity['archetype'][] = ['skeleton', 'cultist', 'knight', 'golem'];
       const archetype = isRare ? (Math.random() < 0.5 ? 'knight' : 'golem') : archetypes[Math.floor(Math.random() * archetypes.length)];
       const hpMult = isRare ? 3.5 : isMagic ? 1.8 : 1;
       const dmgMult = isRare ? 1.5 : isMagic ? 1.2 : 1;
@@ -729,6 +1318,7 @@ export class ArpgCombatEngine {
         bossBarrageCd: 4,
         bossPhase: 1,
         aggroed: false,
+        walkPhase: Math.random() * Math.PI * 2,
       });
     }
   }
@@ -737,14 +1327,28 @@ export class ArpgCombatEngine {
     this.bossSpawned = true;
     const count = this.run.twinBoss ? 2 : 1;
     const lvl = this.run.areaLevel;
-    const bossHp = Math.round(
-      44 * Math.pow(1.175, lvl - 1) * (this.run.mode === 'pinnacle' ? 24 : 11.5) * this.run.monsterLifeMult
-    );
-    const bossDmg = Math.round(7.5 * Math.pow(1.115, lvl - 1) * 2.1 * this.run.monsterDamageMult);
+    const variant = this.run.bossVariant;
+    const isActBoss =
+      variant === 'act1_prelate' ||
+      variant === 'act2_archlich' ||
+      variant === 'act3_forgetitan' ||
+      variant === 'act4_herald';
+    const hpScale = this.run.mode === 'pinnacle' ? 24 : isActBoss ? 15.5 : 11.5;
+    const bossHp = Math.round(44 * Math.pow(1.175, lvl - 1) * hpScale * this.run.monsterLifeMult);
+    const bossDmg = Math.round(7.5 * Math.pow(1.115, lvl - 1) * (isActBoss ? 2.25 : 2.1) * this.run.monsterDamageMult);
+    const bossSpeed =
+      (variant === 'act3_forgetitan' ? 66 : variant === 'act4_herald' ? 84 : 74) * this.run.monsterSpeedMult;
 
-    // Spawn boss in the Northern Boss Sanctum (or slightly ahead of player if already north)
     const sanctumX = WORLD_W * 0.5;
     const sanctumY = Math.min(340, Math.max(210, this.py - 260));
+    const waveColor =
+      variant === 'act2_archlich'
+        ? '#38BDF8'
+        : variant === 'act3_forgetitan'
+        ? '#F97316'
+        : variant === 'act4_herald'
+        ? '#C084FC'
+        : '#C82828';
 
     for (let i = 0; i < count; i++) {
       const bx = sanctumX + (count === 2 ? (i === 0 ? -95 : 95) : 0);
@@ -756,11 +1360,11 @@ export class ArpgCombatEngine {
         vx: 0,
         vy: 0,
         facing: Math.PI * 0.5,
-        radius: this.run.mode === 'pinnacle' ? 32 : 27,
+        radius: this.run.mode === 'pinnacle' ? 34 : isActBoss ? 31 : 27,
         hp: bossHp,
         maxHp: bossHp,
         damage: bossDmg,
-        speed: 74 * this.run.monsterSpeedMult,
+        speed: bossSpeed,
         rarity: 'boss',
         archetype: 'boss',
         attackCd: 1.1,
@@ -771,35 +1375,49 @@ export class ArpgCombatEngine {
         chillTimer: 0,
         bleedTimer: 0,
         bleedDps: 0,
-        bossSlamCd: 2.2 + i * 0.8,
-        bossBarrageCd: 3.4 + i * 0.6,
+        bossSlamCd: 2.0 + i * 0.8,
+        bossBarrageCd: 3.1 + i * 0.6,
+        bossSpecialCd: 6.5,
+        bossSpinAngle: 0,
         bossPhase: 1,
+        bossVariant: variant,
         aggroed: true,
+        walkPhase: 0,
         label: this.run.bossName,
       });
       this.shockwaves.push({
         x: bx,
         y: by,
-        maxRadius: 175,
-        color: '#C82828',
+        maxRadius: isActBoss ? 210 : 175,
+        color: waveColor,
         secondaryColor: '#D4A853',
         life: 0,
-        maxLife: 0.7,
+        maxLife: 0.75,
+        pillar: isActBoss || this.run.mode === 'pinnacle',
       });
     }
-    this.screenShake = Math.max(this.screenShake, 9);
+    if (isActBoss) {
+      this.announceBossAbility(`${this.run.bossName} Awakens!`);
+    }
+    this.screenShake = Math.max(this.screenShake, 10);
     arpgAudio.playExplode();
   }
 
-  private getEffectiveFlaskBuffs() {
+  private announceBossAbility(text: string) {
+    this.bossAbilityBanner = text;
+    this.bossBannerTimer = 2.8;
+  }
+
+  private getEffectiveBuffs() {
     const quick = this.flasks[1].activeRemaining > 0;
     const diamond = this.flasks[2].activeRemaining > 0;
     const granite = this.flasks[3].activeRemaining > 0;
+    const frenzy = this.frenzyShrineTimer > 0;
     return {
-      moveSpeedMult: quick ? 1.45 : 1,
-      speedMult: quick ? 1.25 : 1,
+      moveSpeedMult: (quick ? 1.45 : 1) * (frenzy ? 1.25 : 1),
+      speedMult: (quick ? 1.25 : 1) * (frenzy ? 1.35 : 1),
       critBonus: diamond ? 38 : 0,
-      dmgMult: diamond ? 1.35 : 1,
+      dmgMult: (diamond ? 1.35 : 1) * (frenzy ? 1.4 : 1),
       dmgTakenMult: granite ? 0.65 : 1,
     };
   }
@@ -807,12 +1425,24 @@ export class ArpgCombatEngine {
   private tryCastPrimary(targetX: number, targetY: number) {
     if (this.primaryCd > 0) return;
     const pSkill = this.build.primarySkill;
-    const buffs = this.getEffectiveFlaskBuffs();
+    const buffs = this.getEffectiveBuffs();
     this.primaryMaxCd = 1 / Math.max(0.25, pSkill.castsPerSec * buffs.speedMult);
     this.primaryCd = this.primaryMaxCd;
     this.swingAnim = 1;
     this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
     this.executeSkill(pSkill, targetX, targetY, false);
+    this.coopBridge?.onLocalCast({
+      skillId: pSkill.skillId,
+      x: this.px,
+      y: this.py,
+      targetX,
+      targetY,
+      element: pSkill.damageType,
+      aoeMult: pSkill.aoeRadius / 100,
+      projCount: pSkill.projectiles,
+      chains: pSkill.chain,
+      pierce: pSkill.pierce,
+    });
 
     if (pSkill.doubleCastChance > 0 && Math.random() * 100 < pSkill.doubleCastChance) {
       this.pendingEchoes.push({
@@ -827,12 +1457,24 @@ export class ArpgCombatEngine {
   private tryCastSecondary(targetX: number, targetY: number) {
     if (this.secondaryCd > 0) return;
     const sSkill = this.build.secondarySkill;
-    const buffs = this.getEffectiveFlaskBuffs();
+    const buffs = this.getEffectiveBuffs();
     this.secondaryMaxCd = Math.max(0.65, (1 / Math.max(0.25, sSkill.castsPerSec * buffs.speedMult)) * 1.35);
     this.secondaryCd = this.secondaryMaxCd;
     this.swingAnim = 0.8;
     this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
     this.executeSkill(sSkill, targetX, targetY, false);
+    this.coopBridge?.onLocalCast({
+      skillId: sSkill.skillId,
+      x: this.px,
+      y: this.py,
+      targetX,
+      targetY,
+      element: sSkill.damageType,
+      aoeMult: sSkill.aoeRadius / 100,
+      projCount: sSkill.projectiles,
+      chains: sSkill.chain,
+      pierce: sSkill.pierce,
+    });
   }
 
   step(rawDt: number) {
@@ -845,11 +1487,12 @@ export class ArpgCombatEngine {
     this.cocInternalCd = Math.max(0, this.cocInternalCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.dashInvuln = Math.max(0, this.dashInvuln - dt);
+    this.frenzyShrineTimer = Math.max(0, this.frenzyShrineTimer - dt);
+    this.greedShrineTimer = Math.max(0, this.greedShrineTimer - dt);
     this.swingAnim = Math.max(0, this.swingAnim - dt * 5);
     this.screenShake = Math.max(0, this.screenShake - dt * 24);
     this.wardRegenDelay = Math.max(0, this.wardRegenDelay - dt);
 
-    // Tick active flask timers & Life flask HoT
     for (const fl of this.flasks) {
       if (fl.activeRemaining > 0) {
         fl.activeRemaining = Math.max(0, fl.activeRemaining - dt);
@@ -859,7 +1502,6 @@ export class ArpgCombatEngine {
       }
     }
 
-    // Passive Life Regen & Ward Recharge
     if (this.hp < this.build.maxLife) {
       this.hp = Math.min(this.build.maxLife, this.hp + this.build.lifeRegen * dt);
     }
@@ -867,61 +1509,87 @@ export class ArpgCombatEngine {
       this.ward = Math.min(this.build.maxWard, this.ward + (this.build.maxWard * 0.35 + 14) * dt);
     }
 
-    // Reinforce packs if player cleared enough before Boss
-    if (!this.bossSpawned) {
-      if (this.killsInZone >= this.run.killsToBoss) {
-        this.spawnBoss();
-      } else if (this.monsters.length < 14) {
-        this.spawnTimer -= dt;
-        if (this.spawnTimer <= 0) {
-          this.spawnTimer = 1.6;
-          // Spawn a fresh patrol pack ahead of the player
-          const ang = Math.random() * Math.PI * 2;
-          const sx = Math.max(180, Math.min(WORLD_W - 180, this.px + Math.cos(ang) * 420));
-          const sy = Math.max(220, Math.min(WORLD_H - 180, this.py + Math.sin(ang) * 340));
-          this.spawnPackAt(sx, sy, 5 + Math.floor(this.run.packSize / 35));
+    // Reinforce packs or spawn Boss (Solo mode only; Co-op is server-authoritative)
+    if (!this.coopBridge) {
+      if (!this.bossSpawned) {
+        if (this.killsInZone >= this.run.killsToBoss) {
+          this.spawnBoss();
+        } else if (this.monsters.length < 14) {
+          this.spawnTimer -= dt;
+          if (this.spawnTimer <= 0) {
+            this.spawnTimer = 1.6;
+            const ang = Math.random() * Math.PI * 2;
+            const sx = Math.max(180, Math.min(WORLD_W - 180, this.px + Math.cos(ang) * 420));
+            const sy = Math.max(220, Math.min(WORLD_H - 180, this.py + Math.sin(ang) * 340));
+            this.spawnPackAt(sx, sy, 5 + Math.floor(this.run.packSize / 35));
+          }
         }
-      }
-    } else if (!this.portalOpen) {
-      const aliveBoss = this.monsters.some((m) => m.rarity === 'boss');
-      if (!aliveBoss) {
-        this.portalOpen = true;
-        this.portalX = this.px;
-        this.portalY = Math.max(150, this.py - 110);
-        this.portalTransitionTimer = 0;
-        this.zoneClears += 1;
-        this.events.onZoneCleared(this.run);
+      } else if (!this.portalOpen) {
+        const aliveBoss = this.monsters.some((m) => m.rarity === 'boss');
+        if (!aliveBoss) {
+          this.portalOpen = true;
+          this.portalX = this.px;
+          this.portalY = Math.max(150, this.py - 115);
+          this.portalTransitionTimer = 0;
+          this.zoneClears += 1;
+          this.events.onZoneCleared(this.run);
+        }
       }
     }
 
-    // Movement & Skill Execution (Manual PoE Controls vs Optional Auto-Pilot!)
-    this.syncMouseWorld();
+    // Smoothly interpolate remote co-op allies & broadcast local state at 15Hz
+    if (this.coopBridge) {
+      for (const ally of this.remoteAllies.values()) {
+        const dx = ally.targetX - ally.x;
+        const dy = ally.targetY - ally.y;
+        const dist = Math.hypot(dx, dy);
+        const lerp = Math.min(1, dt * 12);
+        ally.x += dx * lerp;
+        ally.y += dy * lerp;
+        if (dist > 3) {
+          ally.walkCycle += dt * 11;
+        }
+        ally.swingAnim = Math.max(0, ally.swingAnim - dt * 4.5);
+      }
+
+      this.coopStateSendTimer += dt;
+      if (this.coopStateSendTimer >= 0.066) {
+        this.coopStateSendTimer = 0;
+        this.coopBridge.onLocalState({
+          x: this.px,
+          y: this.py,
+          facing: this.pFacing,
+          hp: Math.round(this.hp),
+          maxHp: this.build.maxLife,
+          ward: Math.round(this.ward),
+          maxWard: this.build.maxWard,
+          alive: this.hp > 0,
+          primarySkillId: this.build.primarySkill.skillId,
+        });
+      }
+    }
+
     if (this.autoPilot) {
       this.updateAutoPilotAI(dt);
     } else {
       this.updateManualPlayer(dt);
     }
 
-    // Smooth Camera Follow centered on Exile
-    const camLerp = 1 - Math.exp(-9 * dt);
-    const halfW = this.viewportW * 0.5;
-    const halfH = this.viewportH * 0.5;
-    const targetCamX = Math.max(halfW, Math.min(WORLD_W - halfW, this.px));
-    const targetCamY = Math.max(halfH, Math.min(WORLD_H - halfH, this.py));
-    this.camX += (targetCamX - this.camX) * camLerp;
-    this.camY += (targetCamY - this.camY) * camLerp;
-
-    // Auto-enter open portal when player walks into it
-    if (this.portalOpen && Math.hypot(this.px - this.portalX, this.py - this.portalY) < 34) {
+    // Auto-enter open portal when player walks right into it
+    if (this.portalOpen && !this.portalTriggered && Math.hypot(this.px - this.portalX, this.py - this.portalY) < 42) {
       this.portalTransitionTimer += dt;
-      if (this.portalTransitionTimer >= 0.45) {
-        this.resetChamber(false);
+      if (this.portalTransitionTimer >= 0.4) {
+        this.portalTriggered = true;
+        if (this.events.onEnterPortal) {
+          this.events.onEnterPortal(this.run);
+        } else {
+          this.resetChamber(false);
+        }
       }
-    } else {
+    } else if (!this.portalTriggered) {
       this.portalTransitionTimer = 0;
     }
 
-    // Pending Echo / Double-Cast queue
     for (let i = this.pendingEchoes.length - 1; i >= 0; i--) {
       const e = this.pendingEchoes[i];
       e.delay -= dt;
@@ -931,7 +1599,6 @@ export class ArpgCombatEngine {
       }
     }
 
-    // Update Boss Telegraphs
     for (let i = this.telegraphs.length - 1; i >= 0; i--) {
       const tg = this.telegraphs[i];
       tg.elapsed += dt;
@@ -941,17 +1608,23 @@ export class ArpgCombatEngine {
           x: tg.x,
           y: tg.y,
           maxRadius: tg.radius,
-          color: '#EF4444',
-          secondaryColor: '#F59E0B',
+          color: tg.color || '#EF4444',
+          secondaryColor: tg.secondaryColor || '#F59E0B',
           life: 0,
-          maxLife: 0.4,
+          maxLife: tg.pillar ? 0.5 : 0.4,
+          pillar: tg.pillar,
         });
-        this.screenShake = Math.max(this.screenShake, 8);
+        this.screenShake = Math.max(this.screenShake, tg.radius >= 90 ? 10 : 8);
         arpgAudio.playExplode();
         if (Math.hypot(this.px - tg.x, this.py - tg.y) <= tg.radius + 10) {
           this.damageExile(tg.damage);
         }
       }
+    }
+
+    if (this.bossBannerTimer > 0) {
+      this.bossBannerTimer = Math.max(0, this.bossBannerTimer - dt);
+      if (this.bossBannerTimer <= 0) this.bossAbilityBanner = '';
     }
 
     this.updateMonsters(dt);
@@ -963,7 +1636,6 @@ export class ArpgCombatEngine {
       this.damageHistory.shift();
     }
 
-    // Emit HUD snapshot (~12 Hz)
     if (this.hudTimer >= 0.085) {
       this.hudTimer = 0;
       const liveBoss = this.monsters.find((m) => m.rarity === 'boss');
@@ -977,6 +1649,9 @@ export class ArpgCombatEngine {
         killsToBoss: this.run.killsToBoss,
         bossActive: Boolean(liveBoss),
         bossName: liveBoss?.label || this.run.bossName,
+        bossTitle: this.run.bossTitle,
+        bossVariant: liveBoss?.bossVariant || this.run.bossVariant,
+        bossAbilityBanner: liveBoss && this.bossBannerTimer > 0 ? this.bossAbilityBanner : undefined,
         bossHp: liveBoss ? Math.max(0, Math.round(liveBoss.hp)) : 0,
         bossMaxHp: liveBoss ? liveBoss.maxHp : 1,
         bossPhase: liveBoss ? liveBoss.bossPhase : 1,
@@ -984,6 +1659,7 @@ export class ArpgCombatEngine {
         liveDps: Math.round(totalDmg3s / 3),
         zoneClears: this.zoneClears,
         deaths: this.deaths,
+        portalsRemaining: this.portalsRemaining,
         exileAction: this.exileAction,
         dashCdRemaining: Number(this.dashCd.toFixed(1)),
         dashMaxCd: this.dashMaxCd,
@@ -992,109 +1668,153 @@ export class ArpgCombatEngine {
         flasks: this.flasks.map((f) => ({ ...f })),
         groundLootCount: this.lootBeams.length,
         autoPilot: this.autoPilot,
+        movementMode: this.movementMode,
       });
     }
   }
 
   private updateManualPlayer(dt: number) {
-    const buffs = this.getEffectiveFlaskBuffs();
-    const moveSpd = 215 * (this.build.moveSpeed / 100) * buffs.moveSpeedMult;
+    const buffs = this.getEffectiveBuffs();
+    const moveSpd = 220 * (this.build.moveSpeed / 100) * buffs.moveSpeedMult;
 
     let mx = 0;
     let my = 0;
-    const wasd = this.getWasdVector();
 
-    if (wasd.x !== 0 || wasd.y !== 0) {
-      // Smooth PoE2-style WASD movement
-      mx = wasd.x;
-      my = wasd.y;
-      this.moveTarget = null;
-      this.exileAction = 'Moving (WASD)';
-    } else if (this.leftMouseDown && !this.keysDown.has('ShiftLeft') && !this.keysDown.has('ShiftRight')) {
-      // Holding LMB moves smoothly toward cursor (or attacks if hovering an enemy!)
-      const hoveredMonster = this.findMonsterNear(this.mouseWorldX, this.mouseWorldY, 34);
-      if (hoveredMonster) {
+    if (this.movementMode === 'wasd') {
+      const wasd = this.getIsometricWasdVector();
+      if (wasd.x !== 0 || wasd.y !== 0) {
+        // Direct isometric WASD overrides any walk-to-loot path
+        mx = wasd.x;
+        my = wasd.y;
         this.moveTarget = null;
-        this.tryCastPrimary(hoveredMonster.x, hoveredMonster.y);
-        this.exileAction = `Attacking with ${this.build.primarySkill.name}`;
-      } else {
-        const dx = this.mouseWorldX - this.px;
-        const dy = this.mouseWorldY - this.py;
+        this.pendingInteraction = null;
+        this.exileAction = 'Moving (WASD)';
+      } else if (this.pendingInteraction && this.moveTarget) {
+        // Walking specifically to a clicked Loot item, Chest, Shrine, or Portal!
+        const dx = this.moveTarget.x - this.px;
+        const dy = this.moveTarget.y - this.py;
         const d = Math.hypot(dx, dy);
-        if (d > 14) {
+        if (d > 28) {
           mx = dx / d;
           my = dy / d;
-          this.moveTarget = { x: this.mouseWorldX, y: this.mouseWorldY };
-          this.exileAction = 'Moving to cursor';
+          this.exileAction =
+            this.pendingInteraction.kind === 'loot'
+              ? 'Walking to Loot'
+              : this.pendingInteraction.kind === 'portal'
+              ? 'Entering Portal'
+              : 'Approaching Interactable';
+        } else {
+          if (this.pendingInteraction.kind === 'loot') {
+            this.collectLootById(this.pendingInteraction.targetId);
+          } else if (this.pendingInteraction.kind === 'interactable') {
+            const inter = this.interactables.find((it) => it.id === this.pendingInteraction!.targetId);
+            if (inter) this.activateInteractable(inter);
+          }
+          this.pendingInteraction = null;
+          this.moveTarget = null;
         }
       }
-    } else if (this.moveTarget) {
-      const dx = this.moveTarget.x - this.px;
-      const dy = this.moveTarget.y - this.py;
-      const d = Math.hypot(dx, dy);
-      if (d > 12) {
-        mx = dx / d;
-        my = dy / d;
-        this.exileAction = 'Moving';
-      } else {
-        this.moveTarget = null;
+
+      // In WASD mode: Left Click NEVER moves on empty ground — holding LMB or Q attacks toward cursor!
+      if ((this.leftMouseDown && !this.pendingInteraction) || this.keysDown.has('KeyQ')) {
+        this.tryCastPrimary(this.mouseWorldX, this.mouseWorldY);
+        this.exileAction = `Casting ${this.build.primarySkill.name}`;
+      }
+    } else {
+      // Classic PoE Mouse-Movement Mode (switchable in Settings)
+      if (this.pendingInteraction && this.moveTarget) {
+        const dx = this.moveTarget.x - this.px;
+        const dy = this.moveTarget.y - this.py;
+        const d = Math.hypot(dx, dy);
+        if (d > 28) {
+          mx = dx / d;
+          my = dy / d;
+        } else {
+          if (this.pendingInteraction.kind === 'loot') {
+            this.collectLootById(this.pendingInteraction.targetId);
+          } else if (this.pendingInteraction.kind === 'interactable') {
+            const inter = this.interactables.find((it) => it.id === this.pendingInteraction!.targetId);
+            if (inter) this.activateInteractable(inter);
+          }
+          this.pendingInteraction = null;
+          this.moveTarget = null;
+        }
+      } else if (this.leftMouseDown && !this.keysDown.has('ShiftLeft') && !this.keysDown.has('ShiftRight')) {
+        const hoveredMonster = this.findMonsterNear(this.mouseWorldX, this.mouseWorldY, 34);
+        if (hoveredMonster) {
+          this.moveTarget = null;
+          this.tryCastPrimary(hoveredMonster.x, hoveredMonster.y);
+          this.exileAction = `Attacking with ${this.build.primarySkill.name}`;
+        } else {
+          const dx = this.mouseWorldX - this.px;
+          const dy = this.mouseWorldY - this.py;
+          const d = Math.hypot(dx, dy);
+          if (d > 14) {
+            mx = dx / d;
+            my = dy / d;
+            this.moveTarget = { x: this.mouseWorldX, y: this.mouseWorldY };
+            this.exileAction = 'Moving to cursor';
+          }
+        }
+      } else if (this.moveTarget) {
+        const dx = this.moveTarget.x - this.px;
+        const dy = this.moveTarget.y - this.py;
+        const d = Math.hypot(dx, dy);
+        if (d > 12) {
+          mx = dx / d;
+          my = dy / d;
+        } else {
+          this.moveTarget = null;
+        }
+      }
+
+      if (this.keysDown.has('KeyQ') || (this.leftMouseDown && (this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight')))) {
+        this.tryCastPrimary(this.mouseWorldX, this.mouseWorldY);
+        this.exileAction = `Casting ${this.build.primarySkill.name}`;
       }
     }
 
-    // Apply movement + pillar collision resolution
+    // Secondary skill (RMB or E) in BOTH modes
+    if (this.rightMouseDown || this.keysDown.has('KeyE')) {
+      this.tryCastSecondary(this.mouseWorldX, this.mouseWorldY);
+      this.exileAction = `Casting ${this.build.secondarySkill.name}`;
+    }
+
+    // Apply movement & pillar collision
     this.pvx = mx * moveSpd;
     this.pvy = my * moveSpd;
     if (mx !== 0 || my !== 0) {
       const nextPos = this.resolvePillarPush(this.px + this.pvx * dt, this.py + this.pvy * dt, 15);
       this.px = nextPos.x;
       this.py = nextPos.y;
-      this.walkCycle += dt * 11;
+      this.walkCycle += dt * 11.5;
       if (this.swingAnim <= 0) {
         this.pFacing = Math.atan2(my, mx);
       }
-    }
-
-    // Continuous Skill Casting via Hotkeys (Q / E) or Mouse (Shift+LMB / RMB)!
-    if (this.keysDown.has('KeyQ') || (this.leftMouseDown && (this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight')))) {
-      this.tryCastPrimary(this.mouseWorldX, this.mouseWorldY);
-      this.exileAction = `Casting ${this.build.primarySkill.name}`;
-    }
-    if (this.rightMouseDown || this.keysDown.has('KeyE')) {
-      this.tryCastSecondary(this.mouseWorldX, this.mouseWorldY);
-      this.exileAction = `Casting ${this.build.secondarySkill.name}`;
-    }
-
-    // Aim character slightly toward cursor when idle
-    if (mx === 0 && my === 0) {
+    } else {
       this.pFacing = Math.atan2(this.mouseWorldY - this.py, this.mouseWorldX - this.px);
-      if (!this.leftMouseDown && !this.rightMouseDown) {
-        this.exileAction = this.portalOpen ? 'Walk into Portal for next chamber' : 'Manual Control (WASD / Click / Q / RMB / Space)';
-      }
     }
 
-    // Auto-pickup currency/gold loot beams when walking right over them
+    // Walking directly over loot also picks it up cleanly
     for (let i = this.lootBeams.length - 1; i >= 0; i--) {
       const lb = this.lootBeams[i];
-      if (Math.hypot(this.px - lb.x, this.py - lb.y) < 34) {
-        this.lootBeams.splice(i, 1);
+      if (Math.hypot(this.px - lb.x, this.py - lb.y) < 30) {
+        this.collectLootById(lb.id);
       }
     }
   }
 
   private updateAutoPilotAI(dt: number) {
-    const buffs = this.getEffectiveFlaskBuffs();
-    const moveSpd = 190 * (this.build.moveSpeed / 100) * buffs.moveSpeedMult;
+    const buffs = this.getEffectiveBuffs();
+    const moveSpd = 195 * (this.build.moveSpeed / 100) * buffs.moveSpeedMult;
 
-    // Auto-drink Life flask when HP drops below 55%
     if (this.hp < this.build.maxLife * 0.55 && this.flasks[0].charges >= 20 && this.flasks[0].activeRemaining <= 0) {
       this.useFlask(0);
     }
-    // Auto-drink Quicksilver/Diamond during boss fights
     if (this.bossSpawned && this.flasks[2].charges >= 20 && this.flasks[2].activeRemaining <= 0) {
       this.useFlask(2);
     }
 
-    // Dodge red telegraphs
     for (const tg of this.telegraphs) {
       const dist = Math.hypot(this.px - tg.x, this.py - tg.y);
       if (dist < tg.radius + 26) {
@@ -1103,7 +1823,7 @@ export class ArpgCombatEngine {
         this.px = pos.x;
         this.py = pos.y;
         this.walkCycle += dt * 12;
-        this.exileAction = 'Auto-Evading boss slam';
+        this.exileAction = 'Auto: Evading boss slam';
         return;
       }
     }
@@ -1115,11 +1835,11 @@ export class ArpgCombatEngine {
       this.py = pos.y;
       this.pFacing = ang;
       this.walkCycle += dt * 10;
-      this.exileAction = 'Auto: Entering next chamber portal';
+      this.exileAction = 'Auto: Entering portal';
       return;
     }
 
-    let nearest: Monster | null = null;
+    let nearest: MonsterEntity | null = null;
     let bestDist = Infinity;
     for (const m of this.monsters) {
       const d = Math.hypot(m.x - this.px, m.y - this.py);
@@ -1152,7 +1872,7 @@ export class ArpgCombatEngine {
   }
 
   private rollHitDamage(skill: CompiledSkillStats): { damage: number; isCrit: boolean } {
-    const buffs = this.getEffectiveFlaskBuffs();
+    const buffs = this.getEffectiveBuffs();
     const raw = (skill.minHit + Math.random() * Math.max(1, skill.maxHit - skill.minHit)) * buffs.dmgMult;
     const isCrit = Math.random() * 100 < Math.min(98, skill.critChance + buffs.critBonus);
     const damage = Math.round(isCrit ? raw * (skill.critMulti / 100) : raw);
@@ -1237,7 +1957,6 @@ export class ArpgCombatEngine {
 
     if (skill.skillId === 'solar_judgement') {
       const radius = skill.aoeRadius;
-      // Clamp cast distance to skill range
       const dist = Math.hypot(targetX - ox, targetY - oy);
       const tx = dist > skill.range ? ox + Math.cos(baseAngle) * skill.range : targetX;
       const ty = dist > skill.range ? oy + Math.sin(baseAngle) * skill.range : targetY;
@@ -1265,7 +1984,7 @@ export class ArpgCombatEngine {
       return;
     }
 
-    const shape: Projectile['shape'] =
+    const shape: ProjectileEntity['shape'] =
       skill.skillId === 'tempest_lance'
         ? 'spear'
         : skill.skillId === 'sanguine_blades'
@@ -1279,7 +1998,7 @@ export class ArpgCombatEngine {
     ox: number,
     oy: number,
     baseAngle: number,
-    shape: Projectile['shape'],
+    shape: ProjectileEntity['shape'],
     forceRing = false
   ) {
     const count = Math.max(1, Math.min(18, skill.projectiles));
@@ -1323,7 +2042,7 @@ export class ArpgCombatEngine {
   }
 
   private applyHitToMonster(
-    m: Monster,
+    m: MonsterEntity,
     rawDamage: number,
     isCrit: boolean,
     skill: CompiledSkillStats,
@@ -1336,7 +2055,6 @@ export class ArpgCombatEngine {
     m.aggroed = true;
     this.damageHistory.push({ t: this.time, dmg: finalDmg });
 
-    // Subtle knockback punch on non-boss enemies
     if (m.rarity !== 'boss') {
       const ka = Math.atan2(m.y - this.py, m.x - this.px);
       m.x += Math.cos(ka) * (isCrit ? 8 : 4);
@@ -1360,10 +2078,10 @@ export class ArpgCombatEngine {
       m.bleedDps = Math.max(m.bleedDps, finalDmg * 0.38 * ailScale);
     }
 
-    if (this.dmgNumbers.length < 52 || isCrit) {
+    if (this.dmgNumbers.length < 48 || isCrit) {
       this.dmgNumbers.push({
         x: m.x + (Math.random() - 0.5) * 18,
-        y: m.y - m.radius - 8,
+        y: m.y,
         vy: isCrit ? -62 : -40,
         text: isCrit ? `${this.formatNum(finalDmg)}!` : this.formatNum(finalDmg),
         color: isCrit ? '#FBBF24' : skill.color,
@@ -1373,7 +2091,7 @@ export class ArpgCombatEngine {
       });
     }
 
-    const pCount = isCrit ? 8 : 4;
+    const pCount = isCrit ? 7 : 4;
     for (let i = 0; i < pCount; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 50 + Math.random() * (isCrit ? 165 : 95);
@@ -1398,34 +2116,33 @@ export class ArpgCombatEngine {
     }
     arpgAudio.playHit(isCrit);
 
+    if (this.coopBridge && m.serverId) {
+      // Server owns authoritative monster HP & deaths in Co-op
+      this.coopBridge.onLocalHit({
+        monsterId: m.serverId,
+        damage: finalDmg,
+        isCrit,
+        element: skill.damageType,
+      });
+      return;
+    }
+
     if (m.hp <= 0) {
       this.handleMonsterDeath(m, skill);
     }
   }
 
-  private handleMonsterDeath(victim: Monster, killingSkill: CompiledSkillStats) {
+  private handleMonsterDeath(victim: MonsterEntity, killingSkill: CompiledSkillStats) {
     const idx = this.monsters.indexOf(victim);
     if (idx === -1) return;
     this.monsters.splice(idx, 1);
 
-    // Refill PoE Flask Charges on every kill!
     const chargeGain = victim.rarity === 'boss' ? 35 : victim.rarity === 'rare' ? 12 : victim.rarity === 'magic' ? 6 : 3;
     for (const fl of this.flasks) {
       fl.charges = Math.min(fl.maxCharges, fl.charges + chargeGain);
     }
 
-    // Leave subtle scorch/blood decal on cathedral flagstones
-    if (this.decals.length < 70) {
-      this.decals.push({
-        x: victim.x,
-        y: victim.y,
-        r: victim.rarity === 'boss' ? 42 : 16 + Math.random() * 10,
-        color: killingSkill.damageType === 'cold' ? '#1E3A5F' : killingSkill.damageType === 'fire' ? '#2B1610' : '#3B0F14',
-        alpha: 0.45,
-      });
-    }
-
-    for (let i = 0; i < (victim.rarity === 'boss' ? 32 : 12); i++) {
+    for (let i = 0; i < (victim.rarity === 'boss' ? 28 : 10); i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 55 + Math.random() * 185;
       this.particles.push({
@@ -1448,7 +2165,7 @@ export class ArpgCombatEngine {
     const xpMult = victim.rarity === 'boss' ? 12 : victim.rarity === 'rare' ? 3.5 : victim.rarity === 'magic' ? 1.8 : 1;
 
     this.events.onMonsterKilled({
-      isRare: victim.rarity === 'rare',
+      isRare: victim.rarity === 'rare' || this.greedShrineTimer > 0,
       isMagic: victim.rarity === 'magic',
       isBoss: victim.rarity === 'boss',
       xp: Math.round(baseXp * xpMult),
@@ -1483,13 +2200,13 @@ export class ArpgCombatEngine {
   }
 
   private triggerChainLightning(
-    fromMonster: Monster,
+    fromMonster: MonsterEntity,
     skill: CompiledSkillStats,
     chainsLeft: number,
     visited: Set<number>
   ) {
     if (chainsLeft <= 0) return;
-    let next: Monster | null = null;
+    let next: MonsterEntity | null = null;
     let bestD = 240;
     for (const m of this.monsters) {
       if (visited.has(m.id)) continue;
@@ -1539,9 +2256,6 @@ export class ArpgCombatEngine {
       if (m.bleedTimer > 0) {
         m.bleedTimer -= dt;
         dotDmg += m.bleedDps * dt;
-        if (Math.random() < 0.2) {
-          this.particles.push({ x: m.x + (Math.random() - 0.5) * 12, y: m.y, vx: (Math.random() - 0.5) * 20, vy: 18, size: 2.1, color: '#DC2626', life: 0, maxLife: 0.32 });
-        }
       }
       if (dotDmg > 0) {
         m.hp -= dotDmg;
@@ -1557,7 +2271,6 @@ export class ArpgCombatEngine {
       const dist = Math.hypot(dx, dy) || 1;
       const ang = Math.atan2(dy, dx);
 
-      // Authentic ARPG Aggro Radius (monsters wake up when you approach or strike them!)
       if (!m.aggroed && dist < 440) {
         m.aggroed = true;
       }
@@ -1567,39 +2280,33 @@ export class ArpgCombatEngine {
       const slowFactor = m.chillTimer > 0 ? 0.56 : 1;
 
       if (m.rarity === 'boss') {
-        if (m.hp < m.maxHp * 0.5 && m.bossPhase === 1) {
-          m.bossPhase = 2;
-          this.shockwaves.push({ x: m.x, y: m.y, maxRadius: 185, color: '#EF4444', secondaryColor: '#D4A853', life: 0, maxLife: 0.55 });
-        }
-        m.bossSlamCd -= dt * slowFactor;
-        m.bossBarrageCd -= dt * slowFactor;
+        this.updateBossMechanics(m, dt, dist, ang, slowFactor);
+      }
 
-        if (m.bossSlamCd <= 0 && dist < 480) {
-          m.bossSlamCd = m.bossPhase === 2 ? 2.7 : 3.7;
-          this.telegraphs.push({
-            x: this.px + (Math.random() - 0.5) * 24,
-            y: this.py + (Math.random() - 0.5) * 24,
-            radius: this.run.mode === 'pinnacle' ? 92 : 76,
-            elapsed: 0,
-            duration: 1.05,
-            damage: Math.round(m.damage * 1.85),
-            color: '#EF4444',
-          });
+      const desiredRange = m.archetype === 'cultist' ? 210 : m.radius + 22;
+      if (this.coopBridge && m.serverTargetX !== undefined && m.serverTargetY !== undefined) {
+        const sdx = m.serverTargetX - m.x;
+        const sdy = m.serverTargetY - m.y;
+        const sdist = Math.hypot(sdx, sdy);
+        const lerp = Math.min(1, dt * 10);
+        m.x += sdx * lerp;
+        m.y += sdy * lerp;
+        if (sdist > 2) {
+          m.facing = Math.atan2(sdy, sdx);
+          m.walkPhase += dt * 9 * slowFactor;
         }
-        if (m.bossBarrageCd <= 0 && dist < 520) {
-          m.bossBarrageCd = m.bossPhase === 2 ? 2.6 : 3.6;
-          const bolts = (m.bossPhase === 2 ? 8 : 5) + this.run.extraMonsterProj;
-          for (let b = 0; b < bolts; b++) {
-            const ba = ang + (Math.PI * 2 * b) / bolts;
+        if (dist <= desiredRange + 16 && m.attackCd <= 0) {
+          m.attackCd = m.archetype === 'cultist' ? 1.85 : 1.15;
+          if (m.archetype === 'cultist') {
             this.projectiles.push({
               x: m.x,
               y: m.y,
-              vx: Math.cos(ba) * 245,
-              vy: Math.sin(ba) * 245,
-              radius: 6,
+              vx: Math.cos(ang) * 235,
+              vy: Math.sin(ang) * 235,
+              radius: 5,
               skill: this.build.primarySkill,
               fromPlayer: false,
-              damage: Math.round(m.damage * 0.85),
+              damage: m.damage,
               isCrit: false,
               pierceLeft: 0,
               chainLeft: 0,
@@ -1608,18 +2315,17 @@ export class ArpgCombatEngine {
               canReturn: false,
               hitIds: new Set(),
               life: 0,
-              maxLife: 2.3,
-              color: '#EF4444',
-              secondaryColor: '#F59E0B',
-              spinAngle: ba,
+              maxLife: 2.1,
+              color: '#F43F5E',
+              secondaryColor: '#FB7185',
+              spinAngle: ang,
               shape: 'enemy_bolt',
             });
+          } else {
+            this.damageExile(m.damage);
           }
         }
-      }
-
-      const desiredRange = m.archetype === 'cultist' ? 210 : m.radius + 22;
-      if (dist > desiredRange) {
+      } else if (dist > desiredRange) {
         const nextPos = this.resolvePillarPush(
           m.x + Math.cos(ang) * m.speed * slowFactor * dt,
           m.y + Math.sin(ang) * m.speed * slowFactor * dt,
@@ -1627,6 +2333,7 @@ export class ArpgCombatEngine {
         );
         m.x = nextPos.x;
         m.y = nextPos.y;
+        m.walkPhase += dt * 9 * slowFactor;
       } else if (m.attackCd <= 0) {
         m.attackCd = m.archetype === 'cultist' ? 1.75 : 1.1;
         if (m.archetype === 'cultist') {
@@ -1679,19 +2386,389 @@ export class ArpgCombatEngine {
     }
   }
 
+  private fireBossBolt(
+    x: number,
+    y: number,
+    angle: number,
+    speed: number,
+    damage: number,
+    color: string,
+    secondaryColor: string,
+    radius = 6,
+    maxLife = 2.4
+  ) {
+    this.projectiles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      radius,
+      skill: this.build.primarySkill,
+      fromPlayer: false,
+      damage,
+      isCrit: false,
+      pierceLeft: 0,
+      chainLeft: 0,
+      forkLeft: 0,
+      returning: false,
+      canReturn: false,
+      hitIds: new Set(),
+      life: 0,
+      maxLife,
+      color,
+      secondaryColor,
+      spinAngle: angle,
+      shape: 'enemy_bolt',
+    });
+  }
+
+  private updateBossMechanics(m: MonsterEntity, dt: number, dist: number, ang: number, slowFactor: number) {
+    const variant = m.bossVariant;
+    const hpRatio = m.hp / Math.max(1, m.maxHp);
+
+    // Phase transitions (tailored per Act Boss)
+    if (variant === 'act4_herald' || variant === 'pinnacle_sovereign') {
+      if (hpRatio < 0.65 && m.bossPhase === 1) {
+        m.bossPhase = 2;
+        const c = variant === 'act4_herald' ? '#C084FC' : '#D4A853';
+        this.shockwaves.push({ x: m.x, y: m.y, maxRadius: 220, color: c, secondaryColor: '#D4A853', life: 0, maxLife: 0.65, pillar: true });
+        this.announceBossAbility(variant === 'act4_herald' ? 'Phase 2: Abyssal Eclipse!' : 'Phase 2: Sovereign Wrath!');
+        this.screenShake = Math.max(this.screenShake, 10);
+      } else if (hpRatio < 0.35 && m.bossPhase === 2) {
+        m.bossPhase = 3;
+        const c = variant === 'act4_herald' ? '#A855F7' : '#EF4444';
+        this.shockwaves.push({ x: m.x, y: m.y, maxRadius: 250, color: c, secondaryColor: '#FDE047', life: 0, maxLife: 0.75, pillar: true });
+        this.announceBossAbility(variant === 'act4_herald' ? 'Phase 3: Ashen Crown Cataclysm!' : 'Phase 3: Eternal Cinders!');
+        this.screenShake = Math.max(this.screenShake, 12);
+      }
+    } else {
+      const threshold = variant === 'act3_forgetitan' ? 0.5 : 0.55;
+      if (hpRatio < threshold && m.bossPhase === 1) {
+        m.bossPhase = 2;
+        const phaseColor =
+          variant === 'act2_archlich' ? '#38BDF8' : variant === 'act3_forgetitan' ? '#F97316' : '#EF4444';
+        this.shockwaves.push({ x: m.x, y: m.y, maxRadius: 210, color: phaseColor, secondaryColor: '#FDE047', life: 0, maxLife: 0.65, pillar: true });
+        if (variant === 'act1_prelate') this.announceBossAbility('Phase 2: Sanctified Inquisition!');
+        else if (variant === 'act2_archlich') this.announceBossAbility('Phase 2: Awaken the Sepulchre!');
+        else if (variant === 'act3_forgetitan') {
+          this.announceBossAbility('Phase 2: Overheated Crucible!');
+          m.speed *= 1.24;
+        }
+        this.screenShake = Math.max(this.screenShake, 9);
+      }
+    }
+
+    m.bossSlamCd -= dt * slowFactor;
+    m.bossBarrageCd -= dt * slowFactor;
+    m.bossSpecialCd = (m.bossSpecialCd ?? 6.5) - dt * slowFactor;
+    m.bossSpinAngle = (m.bossSpinAngle ?? 0) + dt * (m.bossPhase > 1 ? 1.15 : 0.7);
+
+    // =========================================================================
+    // ACT 1 BOSS: MALAKOR, BONE PRELATE — Consecrated Pyre Pillars & Rotating Cross
+    // =========================================================================
+    if (variant === 'act1_prelate') {
+      if (m.bossSlamCd <= 0 && dist < 540) {
+        m.bossSlamCd = m.bossPhase >= 2 ? 2.6 : 3.5;
+        this.announceBossAbility(m.bossPhase >= 2 ? 'Sanctified Pillar Barrage' : 'Consecrated Pyre');
+        const pillarCount = m.bossPhase >= 2 ? 3 : 2;
+        for (let k = 0; k < pillarCount; k++) {
+          const offsetDist = k * 72;
+          const tx = Math.max(90, Math.min(WORLD_W - 90, this.px + Math.cos(ang) * offsetDist * 0.45 + (Math.random() - 0.5) * 40));
+          const ty = Math.max(90, Math.min(WORLD_H - 90, this.py + Math.sin(ang) * offsetDist * 0.45 + (Math.random() - 0.5) * 40));
+          this.telegraphs.push({
+            x: tx,
+            y: ty,
+            radius: 72,
+            elapsed: -k * 0.22,
+            duration: 1.05,
+            damage: Math.round(m.damage * 1.75),
+            color: '#EF4444',
+            secondaryColor: '#F59E0B',
+            pillar: true,
+          });
+        }
+      }
+      if (m.bossBarrageCd <= 0 && dist < 580) {
+        m.bossBarrageCd = m.bossPhase >= 2 ? 2.4 : 3.4;
+        const arms = m.bossPhase >= 2 ? 8 : 4;
+        const baseSpin = m.bossSpinAngle ?? 0;
+        for (let a = 0; a < arms; a++) {
+          const ba = baseSpin + (Math.PI * 2 * a) / arms;
+          this.fireBossBolt(m.x, m.y, ba, 235, Math.round(m.damage * 0.8), '#F59E0B', '#EF4444', 6, 2.5);
+          if (m.bossPhase >= 2) {
+            this.fireBossBolt(m.x, m.y, ba + 0.14, 195, Math.round(m.damage * 0.72), '#EF4444', '#FDE047', 5, 2.5);
+          }
+        }
+      }
+      return;
+    }
+
+    // =========================================================================
+    // ACT 2 BOSS: ARCH-LICH VESPERA — Rime Shatter, Bone-Lance Spiral & Ossuary Summons
+    // =========================================================================
+    if (variant === 'act2_archlich') {
+      if (m.bossSlamCd <= 0 && dist < 540) {
+        m.bossSlamCd = m.bossPhase >= 2 ? 2.7 : 3.6;
+        this.announceBossAbility(m.bossPhase >= 2 ? 'Twin Rime Shatter' : 'Rime Shatter Nova');
+        const rings = m.bossPhase >= 2 ? 2 : 1;
+        for (let r = 0; r < rings; r++) {
+          const rx = Math.max(90, Math.min(WORLD_W - 90, this.px + (r === 0 ? 0 : (Math.random() - 0.5) * 140)));
+          const ry = Math.max(90, Math.min(WORLD_H - 90, this.py + (r === 0 ? 0 : (Math.random() - 0.5) * 140)));
+          this.telegraphs.push({
+            x: rx,
+            y: ry,
+            radius: 86,
+            elapsed: -r * 0.25,
+            duration: 1.0,
+            damage: Math.round(m.damage * 1.7),
+            color: '#38BDF8',
+            secondaryColor: '#A7F3D0',
+          });
+        }
+      }
+      if (m.bossBarrageCd <= 0 && dist < 580) {
+        m.bossBarrageCd = m.bossPhase >= 2 ? 2.2 : 3.1;
+        const lances = (m.bossPhase >= 2 ? 10 : 7) + this.run.extraMonsterProj;
+        const spin = m.bossSpinAngle ?? 0;
+        for (let b = 0; b < lances; b++) {
+          const ba = ang + spin * 0.5 + (Math.PI * 2 * b) / lances;
+          this.fireBossBolt(m.x, m.y, ba, 260, Math.round(m.damage * 0.78), '#38BDF8', '#A7F3D0', 6, 2.4);
+        }
+      }
+      // Phase 2 Signature Mechanic: Summon Sepulchre Skeleton Guards (solo mode)
+      if (!this.coopBridge && m.bossPhase >= 2 && (m.bossSpecialCd ?? 0) <= 0) {
+        m.bossSpecialCd = 9.0;
+        const currentAdds = this.monsters.filter((o) => o.rarity !== 'boss').length;
+        if (currentAdds < 6) {
+          this.announceBossAbility('Awaken Sepulchre Guard!');
+          const lvl = this.run.areaLevel;
+          const addHp = Math.round(44 * Math.pow(1.175, lvl - 1) * 0.9 * this.run.monsterLifeMult);
+          const addDmg = Math.round(7.5 * Math.pow(1.115, lvl - 1) * 0.95 * this.run.monsterDamageMult);
+          for (let s = 0; s < 3; s++) {
+            const sa = (Math.PI * 2 * s) / 3 + Math.random() * 0.4;
+            const pos = this.resolvePillarPush(m.x + Math.cos(sa) * 95, m.y + Math.sin(sa) * 95, 16);
+            this.monsters.push({
+              id: this.nextMonsterId++,
+              x: pos.x,
+              y: pos.y,
+              vx: 0,
+              vy: 0,
+              facing: ang,
+              radius: 14,
+              hp: addHp,
+              maxHp: addHp,
+              damage: addDmg,
+              speed: 96 * this.run.monsterSpeedMult,
+              rarity: 'magic',
+              archetype: 'skeleton',
+              attackCd: 0.9,
+              hitFlash: 0,
+              igniteTimer: 0,
+              igniteDps: 0,
+              shockTimer: 0,
+              chillTimer: 0,
+              bleedTimer: 0,
+              bleedDps: 0,
+              bossSlamCd: 3,
+              bossBarrageCd: 4,
+              bossPhase: 1,
+              aggroed: true,
+              walkPhase: Math.random() * Math.PI * 2,
+              label: 'Sepulchre Guard',
+            });
+            this.shockwaves.push({ x: pos.x, y: pos.y, maxRadius: 58, color: '#38BDF8', secondaryColor: '#A7F3D0', life: 0, maxLife: 0.4 });
+          }
+        }
+      }
+      return;
+    }
+
+    // =========================================================================
+    // ACT 3 BOSS: FORGE-TITAN IGNIS — Anvil Quake Cascade & Molten Slag Mortar
+    // =========================================================================
+    if (variant === 'act3_forgetitan') {
+      if (m.bossSlamCd <= 0 && dist < 560) {
+        m.bossSlamCd = m.bossPhase >= 2 ? 2.5 : 3.4;
+        if (m.bossPhase >= 2) {
+          this.announceBossAbility('Overheated Triple-Anvil Cascade');
+          for (let k = -1; k <= 1; k++) {
+            const a = ang + k * 0.42;
+            const d = Math.min(260, Math.max(95, dist));
+            const tx = Math.max(90, Math.min(WORLD_W - 90, m.x + Math.cos(a) * d));
+            const ty = Math.max(90, Math.min(WORLD_H - 90, m.y + Math.sin(a) * d));
+            this.telegraphs.push({
+              x: tx,
+              y: ty,
+              radius: 88,
+              elapsed: -(k + 1) * 0.24,
+              duration: 1.05,
+              damage: Math.round(m.damage * 1.9),
+              color: '#F97316',
+              secondaryColor: '#FDE047',
+            });
+          }
+        } else {
+          this.announceBossAbility('Anvil Quake Slam');
+          this.telegraphs.push({
+            x: this.px,
+            y: this.py,
+            radius: 98,
+            elapsed: 0,
+            duration: 1.15,
+            damage: Math.round(m.damage * 2.05),
+            color: '#F97316',
+            secondaryColor: '#FDE047',
+          });
+        }
+      }
+      if (m.bossBarrageCd <= 0 && dist < 580) {
+        m.bossBarrageCd = m.bossPhase >= 2 ? 2.3 : 3.3;
+        const orbs = (m.bossPhase >= 2 ? 11 : 7) + this.run.extraMonsterProj;
+        this.shockwaves.push({ x: m.x, y: m.y, maxRadius: 115, color: '#F97316', secondaryColor: '#FDE047', life: 0, maxLife: 0.35 });
+        for (let b = 0; b < orbs; b++) {
+          const ba = ang + (Math.PI * 2 * b) / orbs;
+          this.fireBossBolt(m.x, m.y, ba, m.bossPhase >= 2 ? 275 : 230, Math.round(m.damage * 0.85), '#F97316', '#FDE047', 7, 2.3);
+        }
+      }
+      return;
+    }
+
+    // =========================================================================
+    // ACT 4 FINALE: HERALD OF THE ASHEN CROWN (& Pinnacle Sovereign) — 3-Phase Eclipse Fight
+    // =========================================================================
+    if (variant === 'act4_herald' || variant === 'pinnacle_sovereign') {
+      const primaryCol = variant === 'act4_herald' ? '#C084FC' : '#EF4444';
+      const goldCol = '#D4A853';
+
+      if (m.bossSlamCd <= 0 && dist < 600) {
+        m.bossSlamCd = m.bossPhase >= 3 ? 2.3 : m.bossPhase === 2 ? 2.8 : 3.5;
+        if (m.bossPhase >= 3) {
+          this.announceBossAbility(variant === 'act4_herald' ? 'Eclipse Cataclysm Ring' : 'Sovereign Judgment Ring');
+          for (let k = 0; k < 4; k++) {
+            const a = (Math.PI * 2 * k) / 4 + (m.bossSpinAngle ?? 0);
+            const tx = Math.max(90, Math.min(WORLD_W - 90, this.px + Math.cos(a) * 105));
+            const ty = Math.max(90, Math.min(WORLD_H - 90, this.py + Math.sin(a) * 105));
+            this.telegraphs.push({
+              x: tx,
+              y: ty,
+              radius: 74,
+              elapsed: -k * 0.14,
+              duration: 1.05,
+              damage: Math.round(m.damage * 1.85),
+              color: primaryCol,
+              secondaryColor: goldCol,
+              pillar: true,
+            });
+          }
+        } else {
+          this.announceBossAbility(variant === 'act4_herald' ? 'Eclipse Rift' : 'Ashen Rift');
+          for (const side of [-1, 1]) {
+            const perp = ang + (Math.PI / 2) * side;
+            const tx = Math.max(90, Math.min(WORLD_W - 90, this.px + Math.cos(perp) * 62));
+            const ty = Math.max(90, Math.min(WORLD_H - 90, this.py + Math.sin(perp) * 62));
+            this.telegraphs.push({
+              x: tx,
+              y: ty,
+              radius: 76,
+              elapsed: side === 1 ? -0.18 : 0,
+              duration: 1.05,
+              damage: Math.round(m.damage * 1.8),
+              color: primaryCol,
+              secondaryColor: goldCol,
+              pillar: true,
+            });
+          }
+        }
+      }
+
+      if (m.bossBarrageCd <= 0 && dist < 620) {
+        m.bossBarrageCd = m.bossPhase >= 3 ? 1.95 : m.bossPhase === 2 ? 2.4 : 3.1;
+        const bolts = (m.bossPhase >= 3 ? 12 : m.bossPhase === 2 ? 10 : 8) + this.run.extraMonsterProj;
+        const dir = m.bossPhase % 2 === 0 ? -1 : 1;
+        const spin = (m.bossSpinAngle ?? 0) * dir;
+        for (let b = 0; b < bolts; b++) {
+          const ba = spin + (Math.PI * 2 * b) / bolts;
+          const isGold = b % 2 === 0;
+          this.fireBossBolt(
+            m.x,
+            m.y,
+            ba,
+            m.bossPhase >= 3 ? 275 : 245,
+            Math.round(m.damage * 0.82),
+            isGold ? goldCol : primaryCol,
+            isGold ? primaryCol : goldCol,
+            6,
+            2.6
+          );
+        }
+      }
+
+      // Phase 2 & 3 Signature Mechanic: Abyssal Blink-Slam (solo mode)
+      if (!this.coopBridge && m.bossPhase >= 2 && (m.bossSpecialCd ?? 0) <= 0 && dist > 130 && dist < 680) {
+        m.bossSpecialCd = m.bossPhase >= 3 ? 5.6 : 7.0;
+        this.announceBossAbility('Abyssal Blink-Slam!');
+        this.shockwaves.push({ x: m.x, y: m.y, maxRadius: 95, color: primaryCol, secondaryColor: goldCol, life: 0, maxLife: 0.38 });
+        const blinkPos = this.resolvePillarPush(
+          this.px - Math.cos(ang) * 95,
+          this.py - Math.sin(ang) * 95,
+          m.radius
+        );
+        m.x = blinkPos.x;
+        m.y = blinkPos.y;
+        this.shockwaves.push({ x: m.x, y: m.y, maxRadius: 115, color: goldCol, secondaryColor: primaryCol, life: 0, maxLife: 0.42 });
+        this.telegraphs.push({
+          x: this.px,
+          y: this.py,
+          radius: 86,
+          elapsed: 0,
+          duration: 0.95,
+          damage: Math.round(m.damage * 1.9),
+          color: primaryCol,
+          secondaryColor: goldCol,
+          pillar: true,
+        });
+      }
+      return;
+    }
+
+    // =========================================================================
+    // STANDARD ZONE & ATLAS MAP BOSSES
+    // =========================================================================
+    if (m.bossSlamCd <= 0 && dist < 480) {
+      m.bossSlamCd = m.bossPhase === 2 ? 2.7 : 3.7;
+      this.telegraphs.push({
+        x: this.px + (Math.random() - 0.5) * 24,
+        y: this.py + (Math.random() - 0.5) * 24,
+        radius: 76,
+        elapsed: 0,
+        duration: 1.05,
+        damage: Math.round(m.damage * 1.85),
+        color: '#EF4444',
+      });
+    }
+    if (m.bossBarrageCd <= 0 && dist < 520) {
+      m.bossBarrageCd = m.bossPhase === 2 ? 2.6 : 3.6;
+      const bolts = (m.bossPhase === 2 ? 8 : 5) + this.run.extraMonsterProj;
+      for (let b = 0; b < bolts; b++) {
+        const ba = ang + (Math.PI * 2 * b) / bolts;
+        this.fireBossBolt(m.x, m.y, ba, 245, Math.round(m.damage * 0.85), '#EF4444', '#F59E0B');
+      }
+    }
+  }
+
   private damageExile(rawDmg: number) {
     if (this.dashInvuln > 0) {
-      this.dmgNumbers.push({ x: this.px, y: this.py - 26, vy: -32, text: 'Dash Evade', color: '#38BDF8', isCrit: false, life: 0, maxLife: 0.45 });
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -32, text: 'Dash Evade', color: '#38BDF8', isCrit: false, life: 0, maxLife: 0.45 });
       return;
     }
 
     const evadeChance = Math.min(55, (this.build.evasion / (this.build.evasion + 350)) * 100);
     if (Math.random() * 100 < evadeChance) {
-      this.dmgNumbers.push({ x: this.px, y: this.py - 24, vy: -30, text: 'Evade', color: '#34D399', isCrit: false, life: 0, maxLife: 0.45 });
+      this.dmgNumbers.push({ x: this.px, y: this.py, vy: -30, text: 'Evade', color: '#34D399', isCrit: false, life: 0, maxLife: 0.45 });
       return;
     }
 
-    const buffs = this.getEffectiveFlaskBuffs();
+    const buffs = this.getEffectiveBuffs();
     const avgRes = (this.build.fireRes + this.build.coldRes + this.build.lightningRes) / 3;
     const mitigated = Math.max(
       1,
@@ -1715,10 +2792,37 @@ export class ArpgCombatEngine {
       this.px = WORLD_W * 0.5;
       this.py = WORLD_H - 210;
       this.moveTarget = null;
+      this.pendingInteraction = null;
       this.telegraphs = [];
       for (const f of this.flasks) f.charges = f.maxCharges;
       this.shockwaves.push({ x: this.px, y: this.py, maxRadius: 120, color: '#D4A853', secondaryColor: '#FFFFFF', life: 0, maxLife: 0.45 });
-      this.dmgNumbers.push({ x: this.px, y: this.py - 34, vy: -24, text: 'Resurrected at Checkpoint', color: '#D4A853', isCrit: true, life: 0, maxLife: 1.1 });
+
+      if (this.coopBridge) {
+        this.coopBridge.onLocalDied();
+        this.dmgNumbers.push({ x: this.px, y: this.py, vy: -24, text: 'Respawned at Party Waypoint', color: '#D4A853', isCrit: true, life: 0, maxLife: 1.15 });
+        return;
+      }
+
+      if (this.portalsRemaining !== null) {
+        this.portalsRemaining = Math.max(0, this.portalsRemaining - 1);
+        if (this.portalsRemaining <= 0) {
+          this.dmgNumbers.push({ x: this.px, y: this.py, vy: -24, text: '0 Portals Remaining — Map Failed!', color: '#EF4444', isCrit: true, life: 0, maxLife: 1.4 });
+          this.events.onMapPortalsExhausted?.(this.run);
+          return;
+        }
+        this.dmgNumbers.push({
+          x: this.px,
+          y: this.py,
+          vy: -24,
+          text: `Portal Re-Entry (${this.portalsRemaining}/6 Portals Left)`,
+          color: '#F59E0B',
+          isCrit: true,
+          life: 0,
+          maxLife: 1.25,
+        });
+      } else {
+        this.dmgNumbers.push({ x: this.px, y: this.py, vy: -24, text: 'Resurrected at Checkpoint', color: '#D4A853', isCrit: true, life: 0, maxLife: 1.1 });
+      }
     }
   }
 
@@ -1736,36 +2840,38 @@ export class ArpgCombatEngine {
         const spd = Math.hypot(p.vx, p.vy) || 520;
         p.vx = Math.cos(ang) * spd;
         p.vy = Math.sin(ang) * spd;
-        if (Math.hypot(this.px - p.x, this.py - p.y) < 18) {
-          this.projectiles.splice(i, 1);
-          continue;
-        }
       }
 
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.spinAngle += dt * 16;
+      p.spinAngle += p.shape === 'dagger' ? dt * 22 : dt * 4;
 
       if (
         p.life >= p.maxLife ||
-        (!p.returning && (p.x < 35 || p.x > WORLD_W - 35 || p.y < 35 || p.y > WORLD_H - 35 || this.collidesPillar(p.x, p.y, p.radius)))
+        p.x < 40 ||
+        p.x > WORLD_W - 40 ||
+        p.y < 40 ||
+        p.y > WORLD_H - 40 ||
+        this.collidesPillar(p.x, p.y, p.radius * 0.5)
       ) {
         this.projectiles.splice(i, 1);
         continue;
       }
 
       if (!p.fromPlayer) {
-        if (Math.hypot(p.x - this.px, p.y - this.py) < p.radius + 15) {
+        if (Math.hypot(p.x - this.px, p.y - this.py) < 16 + p.radius) {
           this.damageExile(p.damage);
           this.projectiles.splice(i, 1);
         }
         continue;
       }
 
+      if (p.cosmeticOnly) continue;
+
       let consumed = false;
       for (const m of [...this.monsters]) {
         if (p.hitIds.has(m.id)) continue;
-        if (Math.hypot(p.x - m.x, p.y - m.y) <= p.radius + m.radius + 4) {
+        if (Math.hypot(p.x - m.x, p.y - m.y) <= m.radius + p.radius + 5) {
           p.hitIds.add(m.id);
           this.applyHitToMonster(m, p.damage, p.isCrit, p.skill, false);
 
@@ -1773,66 +2879,67 @@ export class ArpgCombatEngine {
             p.pierceLeft -= 1;
             continue;
           }
-
           if (p.forkLeft > 0) {
             p.forkLeft -= 1;
-            const baseAng = Math.atan2(p.vy, p.vx);
+            const curAng = Math.atan2(p.vy, p.vx);
             const spd = Math.hypot(p.vx, p.vy);
-            for (const offset of [-0.52, 0.52]) {
-              const fa = baseAng + offset;
+            for (const offset of [-0.45, 0.45]) {
+              const fa = curAng + offset;
               this.projectiles.push({
                 ...p,
-                x: m.x,
-                y: m.y,
+                x: m.x + Math.cos(fa) * 14,
+                y: m.y + Math.sin(fa) * 14,
                 vx: Math.cos(fa) * spd,
                 vy: Math.sin(fa) * spd,
                 forkLeft: 0,
                 hitIds: new Set([m.id]),
                 life: 0,
-                maxLife: 0.6,
+                maxLife: 0.55,
               });
             }
             consumed = true;
             break;
           }
-
           if (p.chainLeft > 0) {
-            let nextTarget: Monster | null = null;
-            let bestDist = 250;
+            p.chainLeft -= 1;
+            let best: MonsterEntity | null = null;
+            let bestD = 260;
             for (const cand of this.monsters) {
               if (p.hitIds.has(cand.id)) continue;
               const d = Math.hypot(cand.x - m.x, cand.y - m.y);
-              if (d < bestDist) {
-                bestDist = d;
-                nextTarget = cand;
+              if (d < bestD) {
+                bestD = d;
+                best = cand;
               }
             }
-            if (nextTarget) {
-              p.chainLeft -= 1;
-              const ca = Math.atan2(nextTarget.y - m.y, nextTarget.x - m.x);
+            if (best) {
+              const ca = Math.atan2(best.y - m.y, best.x - m.x);
               const spd = Math.hypot(p.vx, p.vy);
               p.vx = Math.cos(ca) * spd;
               p.vy = Math.sin(ca) * spd;
+              p.life = Math.max(0, p.life - 0.25);
               this.chainArcs.push({
-                points: [
-                  { x: m.x, y: m.y },
-                  { x: (m.x + nextTarget.x) / 2 + (Math.random() - 0.5) * 18, y: (m.y + nextTarget.y) / 2 + (Math.random() - 0.5) * 18 },
-                  { x: nextTarget.x, y: nextTarget.y },
-                ],
+                points: [{ x: m.x, y: m.y }, { x: (m.x + best.x) / 2, y: (m.y + best.y) / 2 }, { x: best.x, y: best.y }],
                 color: p.color,
                 life: 0,
-                maxLife: 0.18,
+                maxLife: 0.16,
               });
               arpgAudio.playChain();
               continue;
             }
           }
-
+          if (p.canReturn && !p.returning) {
+            p.returning = true;
+            p.hitIds.clear();
+            continue;
+          }
           consumed = true;
           break;
         }
       }
-      if (consumed) this.projectiles.splice(i, 1);
+      if (consumed) {
+        this.projectiles.splice(i, 1);
+      }
     }
   }
 
@@ -1869,8 +2976,7 @@ export class ArpgCombatEngine {
     for (let i = this.dmgNumbers.length - 1; i >= 0; i--) {
       const dn = this.dmgNumbers[i];
       dn.life += dt;
-      dn.y += dn.vy * dt;
-      dn.vy *= 0.92;
+      dn.y += dn.vy * dt * 0.25;
       if (dn.life >= dn.maxLife) this.dmgNumbers.splice(i, 1);
     }
     for (let i = this.lootBeams.length - 1; i >= 0; i--) {
@@ -1879,675 +2985,56 @@ export class ArpgCombatEngine {
     }
   }
 
-  // === HIGH-CRAFT FULL-SCREEN GOTHIC ARPG RENDERER ===
-  render(ctx: CanvasRenderingContext2D, cssW: number, cssH: number) {
-    this.viewportW = cssW;
-    this.viewportH = cssH;
-
-    const pal = BIOME_PALETTES[this.run.biome];
-    const sx = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
-    const sy = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
-    const camLeft = this.camX - cssW * 0.5 + sx;
-    const camTop = this.camY - cssH * 0.5 + sy;
-
-    ctx.save();
-    ctx.fillStyle = pal.grout;
-    ctx.fillRect(0, 0, cssW, cssH);
-
-    ctx.translate(-camLeft, -camTop);
-
-    // 1. Visible Flagstone Tiles (Culled to Camera Viewport for crisp 60 FPS!)
-    const tile = 64;
-    const startX = Math.max(0, Math.floor(camLeft / tile) * tile);
-    const endX = Math.min(WORLD_W, camLeft + cssW + tile);
-    const startY = Math.max(0, Math.floor(camTop / tile) * tile);
-    const endY = Math.min(WORLD_H, camTop + cssH + tile);
-
-    for (let y = startY; y < endY; y += tile) {
-      for (let x = startX; x < endX; x += tile) {
-        const checker = ((x / tile + y / tile) | 0) % 2 === 0;
-        ctx.fillStyle = checker ? pal.floorA : pal.floorB;
-        ctx.fillRect(x + 1.5, y + 1.5, tile - 3, tile - 3);
-      }
-    }
-
-    // 2. Grand Gothic Cathedral Nave Carpet & Gold Mosaic Ritual Circles
-    ctx.fillStyle = pal.carpet;
-    ctx.fillRect(WORLD_W * 0.5 - 110, 140, 220, WORLD_H - 260);
-    ctx.strokeStyle = pal.inlay;
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(WORLD_W * 0.5 - 110, 140, 220, WORLD_H - 260);
-
-    // Outer Dungeon Stone Perimeter Wall
-    ctx.strokeStyle = pal.wall;
-    ctx.lineWidth = 44;
-    ctx.strokeRect(22, 22, WORLD_W - 44, WORLD_H - 44);
-    ctx.strokeStyle = pal.inlay;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(46, 46, WORLD_W - 92, WORLD_H - 92);
-
-    // Three Gold Mosaic Sanctum Circles along the Nave
-    for (const cy of [250, WORLD_H * 0.52, WORLD_H - 210]) {
-      ctx.save();
-      ctx.strokeStyle = pal.inlay;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(WORLD_W * 0.5, cy, 155, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(WORLD_W * 0.5, cy, 108, 0, Math.PI * 2);
-      ctx.stroke();
-      for (let k = 0; k < 8; k++) {
-        const a = (Math.PI * 2 * k) / 8;
-        ctx.beginPath();
-        ctx.moveTo(WORLD_W * 0.5 + Math.cos(a) * 108, cy + Math.sin(a) * 108);
-        ctx.lineTo(WORLD_W * 0.5 + Math.cos(a) * 155, cy + Math.sin(a) * 155);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 3. Floor Scorch & Blood Decals
-    for (const d of this.decals) {
-      ctx.fillStyle = d.color;
-      ctx.globalAlpha = d.alpha;
-      ctx.beginPath();
-      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 4. Click-to-Move Ground Indicator Ring
-    if (this.moveClickRing) {
-      const alpha = this.moveClickRing.life / 0.35;
-      ctx.save();
-      ctx.strokeStyle = `rgba(212, 168, 83, ${alpha})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(this.moveClickRing.x, this.moveClickRing.y, 18 * (1.2 - alpha * 0.5), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 5. Flickering Braziers (Additive Warm Light Pools)
-    for (const br of this.braziers) {
-      if (br.x < camLeft - 140 || br.x > camLeft + cssW + 140 || br.y < camTop - 140 || br.y > camTop + cssH + 140) continue;
-      const flicker = 0.88 + Math.sin(this.time * 8 + br.x * 0.1) * 0.12;
-      const g = ctx.createRadialGradient(br.x, br.y, 4, br.x, br.y, 115 * flicker);
-      g.addColorStop(0, `${pal.torch}48`);
-      g.addColorStop(1, 'transparent');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(br.x, br.y, 115 * flicker, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#251F2E';
-      ctx.beginPath();
-      ctx.arc(br.x, br.y, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pal.torch;
-      ctx.beginPath();
-      ctx.arc(br.x, br.y, 5 * flicker, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 6. Stone Columns / Pillars with Gothic Capitals & Shadows
-    for (const p of this.pillars) {
-      if (p.x < camLeft - 80 || p.x > camLeft + cssW + 80 || p.y < camTop - 80 || p.y > camTop + cssH + 80) continue;
-      ctx.fillStyle = 'rgba(0,0,0,0.48)';
-      ctx.beginPath();
-      ctx.ellipse(p.x + 8, p.y + 12, p.r * 1.15, p.r * 0.85, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = pal.wall;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = pal.inlay;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Inner carved relief
-      ctx.fillStyle = '#18141F';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y - 3, p.r * 0.55, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 7. Exit Portal
-    if (this.portalOpen) {
-      ctx.save();
-      const pulse = 1 + Math.sin(this.time * 5) * 0.08;
-      const pg = ctx.createRadialGradient(this.portalX, this.portalY, 4, this.portalX, this.portalY, 54 * pulse);
-      pg.addColorStop(0, '#FEF3C7');
-      pg.addColorStop(0.45, '#D4A853BB');
-      pg.addColorStop(1, 'transparent');
-      ctx.fillStyle = pg;
-      ctx.beginPath();
-      ctx.arc(this.portalX, this.portalY, 54 * pulse, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = '#F5E6C8';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse(this.portalX, this.portalY, 26 * pulse, 15 * pulse, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = '#F5E6C8';
-      ctx.font = '700 12px "Cinzel", serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('NEXT CHAMBER PORTAL (WALK IN)', this.portalX, this.portalY - 36);
-      ctx.restore();
-    }
-
-    // 8. Boss Telegraphs
-    for (const tg of this.telegraphs) {
-      const pct = Math.min(1, tg.elapsed / tg.duration);
-      ctx.save();
-      ctx.fillStyle = `rgba(220, 38, 38, ${0.14 + pct * 0.25})`;
-      ctx.beginPath();
-      ctx.arc(tg.x, tg.y, tg.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#F87171';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(tg.x, tg.y, tg.radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#FBBF24';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(tg.x, tg.y, tg.radius * pct, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 9. Dash Afterimages
-    for (const dg of this.dashGhosts) {
-      const a = Math.max(0, 1 - dg.life / dg.maxLife) * 0.55;
-      ctx.save();
-      ctx.globalAlpha = a;
-      ctx.fillStyle = dg.color;
-      ctx.beginPath();
-      ctx.arc(dg.x, dg.y, 15, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 10. Shockwaves & Solar Pillars
-    for (const sw of this.shockwaves) {
-      const t = sw.life / sw.maxLife;
-      const rad = sw.maxRadius * (0.25 + 0.75 * Math.pow(t, 0.55));
-      const alpha = Math.max(0, 1 - t);
-      ctx.save();
-      if (sw.pillar) {
-        const beamW = sw.maxRadius * (0.55 - t * 0.35);
-        const grad = ctx.createLinearGradient(sw.x - beamW, 0, sw.x + beamW, 0);
-        grad.addColorStop(0, 'transparent');
-        grad.addColorStop(0.5, `${sw.color}${Math.round(alpha * 200).toString(16).padStart(2, '0')}`);
-        grad.addColorStop(1, 'transparent');
-        ctx.fillStyle = grad;
-        ctx.fillRect(sw.x - beamW, sw.y - 520, beamW * 2, 520);
-      }
-
-      const rg = ctx.createRadialGradient(sw.x, sw.y, rad * 0.3, sw.x, sw.y, rad);
-      rg.addColorStop(0, 'transparent');
-      rg.addColorStop(0.75, `${sw.color}${Math.round(alpha * 120).toString(16).padStart(2, '0')}`);
-      rg.addColorStop(1, `${sw.secondaryColor}${Math.round(alpha * 230).toString(16).padStart(2, '0')}`);
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.arc(sw.x, sw.y, rad, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = sw.color;
-      ctx.globalAlpha = alpha;
-      ctx.lineWidth = 3.2 * alpha + 1;
-      ctx.beginPath();
-      ctx.arc(sw.x, sw.y, rad, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 11. Slash Arcs
-    for (const sa of this.slashArcs) {
-      const t = sa.life / sa.maxLife;
-      const alpha = Math.max(0, 1 - t);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      const startA = sa.fullRing ? 0 : sa.angle - 1.3;
-      const endA = sa.fullRing ? Math.PI * 2 : sa.angle + 1.3;
-
-      ctx.fillStyle = `${sa.secondaryColor}4A`;
-      ctx.beginPath();
-      ctx.moveTo(sa.x, sa.y);
-      ctx.arc(sa.x, sa.y, sa.radius * (0.88 + t * 0.16), startA, endA);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.strokeStyle = sa.color;
-      ctx.lineWidth = 11 * alpha + 2.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(sa.x, sa.y, sa.radius * (0.85 + t * 0.16), startA, endA);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#FEF3C7';
-      ctx.lineWidth = 3.5 * alpha;
-      ctx.beginPath();
-      ctx.arc(sa.x, sa.y, sa.radius * (0.91 + t * 0.14), startA, endA);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 12. Monsters (Culled to Viewport + Articulated Silhouettes)
-    for (const m of this.monsters) {
-      if (m.x < camLeft - 80 || m.x > camLeft + cssW + 80 || m.y < camTop - 80 || m.y > camTop + cssH + 80) continue;
-      this.drawMonster(ctx, m);
-    }
-
-    // 13. Articulated Gothic Exile Hero
-    this.drawExile(ctx);
-
-    // 14. Projectiles
-    for (const p of this.projectiles) {
-      if (p.x < camLeft - 60 || p.x > camLeft + cssW + 60 || p.y < camTop - 60 || p.y > camTop + cssH + 60) continue;
-      this.drawProjectile(ctx, p);
-    }
-
-    // 15. Chain Lightning Arcs
-    for (const arc of this.chainArcs) {
-      const alpha = Math.max(0, 1 - arc.life / arc.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = arc.color;
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      arc.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-      ctx.stroke();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      arc.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 16. Particles
-    for (const pt of this.particles) {
-      const alpha = Math.max(0, 1 - pt.life / pt.maxLife);
-      ctx.fillStyle = pt.color;
-      ctx.globalAlpha = alpha;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 17. Clickable PoE Ground Loot Beams & Filter Plates
-    for (const lb of this.lootBeams) {
-      if (lb.x < camLeft - 120 || lb.x > camLeft + cssW + 120 || lb.y < camTop - 260 || lb.y > camTop + cssH + 80) continue;
-      const fade = lb.life > lb.maxLife - 1.0 ? Math.max(0, (lb.maxLife - lb.life) / 1.0) : 1;
-      const beamH = lb.tier === 'unique' ? 250 : lb.tier === 'exalted' ? 210 : lb.tier === 'rare' ? 140 : 95;
-      const beamW = lb.tier === 'unique' ? 15 : lb.tier === 'exalted' ? 12 : 8;
-
-      ctx.save();
-      ctx.globalAlpha = fade;
-      const grad = ctx.createLinearGradient(lb.x, lb.y, lb.x, lb.y - beamH);
-      grad.addColorStop(0, lb.color);
-      grad.addColorStop(0.55, `${lb.color}55`);
-      grad.addColorStop(1, 'transparent');
-      ctx.fillStyle = grad;
-      ctx.fillRect(lb.x - beamW / 2, lb.y - beamH, beamW, beamH);
-
-      ctx.strokeStyle = lb.color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.ellipse(lb.x, lb.y, 14, 6, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
-      const tw = ctx.measureText(lb.label).width;
-      ctx.fillStyle = 'rgba(11, 10, 13, 0.9)';
-      ctx.fillRect(lb.x - tw / 2 - 7, lb.y - 26, tw + 14, 18);
-      ctx.strokeStyle = lb.color;
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(lb.x - tw / 2 - 7, lb.y - 26, tw + 14, 18);
-      ctx.fillStyle = lb.color;
-      ctx.textAlign = 'center';
-      ctx.fillText(lb.label, lb.x, lb.y - 13);
-      ctx.restore();
-    }
-
-    // 18. Floating Damage Numbers
-    for (const dn of this.dmgNumbers) {
-      const alpha = Math.max(0, 1 - dn.life / dn.maxLife);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.font = dn.isCrit ? '700 16px "JetBrains Mono", monospace' : '500 12px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#09080B';
-      ctx.fillText(dn.text, dn.x + 1, dn.y + 1);
-      ctx.fillStyle = dn.color;
-      ctx.fillText(dn.text, dn.x, dn.y);
-      ctx.restore();
-    }
-
-    ctx.restore();
-
-    // 19. Dynamic Torchlight Vignette around Screen Edges
-    const vig = ctx.createRadialGradient(cssW * 0.5, cssH * 0.5, Math.min(cssW, cssH) * 0.34, cssW * 0.5, cssH * 0.5, Math.max(cssW, cssH) * 0.72);
-    vig.addColorStop(0, 'transparent');
-    vig.addColorStop(1, pal.fog);
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, cssW, cssH);
-
-    // 20. Authentic PoE Corner Minimap Overlay (Top-Right)
-    this.drawMinimap(ctx, cssW);
-  }
-
-  private drawMinimap(ctx: CanvasRenderingContext2D, cssW: number) {
-    const mw = 176;
-    const mh = 132;
-    const mx = cssW - mw - 16;
-    const my = 16;
-    const sx = mw / WORLD_W;
-    const sy = mh / WORLD_H;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(11, 10, 15, 0.76)';
-    ctx.fillRect(mx, my, mw, mh);
-    ctx.strokeStyle = 'rgba(212, 168, 83, 0.45)';
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(mx, my, mw, mh);
-
-    // Nave carpet line
-    ctx.fillStyle = 'rgba(136, 22, 32, 0.25)';
-    ctx.fillRect(mx + (WORLD_W * 0.5 - 110) * sx, my + 140 * sy, 220 * sx, (WORLD_H - 260) * sy);
-
-    // Pillars
-    ctx.fillStyle = '#4B425E';
-    for (const p of this.pillars) {
-      ctx.fillRect(mx + p.x * sx - 1.5, my + p.y * sy - 1.5, 3, 3);
-    }
-
-    // Monster blips
-    for (const m of this.monsters) {
-      ctx.fillStyle = m.rarity === 'boss' ? '#EF4444' : m.rarity === 'rare' ? '#EAB308' : m.rarity === 'magic' ? '#60A5FA' : 'rgba(239,68,68,0.65)';
-      const r = m.rarity === 'boss' ? 4.2 : m.rarity === 'rare' ? 2.6 : 1.7;
-      ctx.beginPath();
-      ctx.arc(mx + m.x * sx, my + m.y * sy, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Unique / Exalted loot stars on minimap!
-    for (const lb of this.lootBeams) {
-      if (lb.tier === 'unique' || lb.tier === 'exalted') {
-        ctx.fillStyle = lb.color;
-        ctx.fillRect(mx + lb.x * sx - 2.5, my + lb.y * sy - 2.5, 5, 5);
-      }
-    }
-
-    // Portal blip
-    if (this.portalOpen) {
-      ctx.strokeStyle = '#F5E6C8';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(mx + this.portalX * sx, my + this.portalY * sy, 4, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Player bright gold arrow/dot
-    ctx.fillStyle = '#FDE68A';
-    ctx.beginPath();
-    ctx.arc(mx + this.px * sx, my + this.py * sy, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#0B0A0D';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  private drawExile(ctx: CanvasRenderingContext2D) {
-    ctx.save();
-    ctx.translate(this.px, this.py);
-
-    // Ground shadow + Subtle Light Aura around Exile
-    const aura = ctx.createRadialGradient(0, 0, 8, 0, 0, 120);
-    aura.addColorStop(0, 'rgba(212, 168, 83, 0.14)');
-    aura.addColorStop(1, 'transparent');
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(0, 0, 120, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.beginPath();
-    ctx.ellipse(0, 14, 18, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Active Flask / Ward Auras
-    if (this.ward > 0) {
-      ctx.strokeStyle = 'rgba(96, 165, 250, 0.6)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, 23, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    if (this.flasks[1].activeRemaining > 0) {
-      ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 27, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    const bob = Math.sin(this.walkCycle) * 2.2;
-    const mantle = this.build.origin === 'vanguard' ? '#991B1B' : this.build.origin === 'shadow' ? '#065F46' : '#1E3A8A';
-
-    // Flowing Gothic Cape trailing behind facing direction
-    ctx.save();
-    ctx.rotate(this.pFacing + Math.PI);
-    ctx.fillStyle = mantle;
-    ctx.beginPath();
-    ctx.moveTo(4, -10);
-    ctx.lineTo(24 + Math.sin(this.walkCycle) * 3, -13);
-    ctx.lineTo(26, 0);
-    ctx.lineTo(24 - Math.sin(this.walkCycle) * 3, 13);
-    ctx.lineTo(4, 10);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#D4A853';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.restore();
-
-    // Armored Shoulders / Pauldrons
-    ctx.save();
-    ctx.rotate(this.pFacing);
-    ctx.fillStyle = '#262230';
-    ctx.strokeStyle = '#D4A853';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.ellipse(0, -11, 7, 5, 0.2, 0, Math.PI * 2);
-    ctx.ellipse(0, 11, 7, 5, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Weapon held in right hand with animated slash swing!
-    const swingOffset = this.swingAnim > 0 ? Math.sin(this.swingAnim * Math.PI) * 1.45 - 0.5 : 0.15;
-    ctx.save();
-    ctx.rotate(swingOffset);
-    ctx.strokeStyle = '#94A3B8';
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(8, 10);
-    ctx.lineTo(31, 6);
-    ctx.stroke();
-    ctx.strokeStyle = this.build.primarySkill.color;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(12, 9.5);
-    ctx.lineTo(33, 5.5);
-    ctx.stroke();
-    ctx.restore();
-
-    // Torso & Hooded Helm
-    ctx.fillStyle = '#1C1924';
-    ctx.beginPath();
-    ctx.arc(bob * 0.3, 0, 11, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#D4A853';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Glowing Visor Eyes facing forward
-    ctx.fillStyle = '#FDE68A';
-    ctx.beginPath();
-    ctx.arc(6, -3, 1.8, 0, Math.PI * 2);
-    ctx.arc(6, 3, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.restore();
-  }
-
-  private drawMonster(ctx: CanvasRenderingContext2D, m: Monster) {
-    ctx.save();
-    ctx.translate(m.x, m.y);
-
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.48)';
-    ctx.beginPath();
-    ctx.ellipse(0, m.radius * 0.8, m.radius * 1.05, m.radius * 0.45, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Rarity Aura
-    if (m.rarity !== 'normal') {
-      ctx.strokeStyle = m.rarity === 'boss' ? '#DC2626' : m.rarity === 'rare' ? '#EAB308' : '#60A5FA';
-      ctx.lineWidth = m.rarity === 'boss' ? 2.8 : 1.6;
-      ctx.beginPath();
-      ctx.arc(0, 0, m.radius + 6, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    ctx.save();
-    ctx.rotate(m.facing);
-
-    const bodyFill =
-      m.hitFlash > 0
-        ? '#FEF3C7'
-        : m.rarity === 'boss'
-        ? '#2B1116'
-        : m.archetype === 'cultist'
-        ? '#2E1C3F'
-        : m.archetype === 'golem'
-        ? '#3A2B24'
-        : m.archetype === 'knight'
-        ? '#2A2C3B'
-        : '#3E3A47';
-
-    // Monster Weapon / Staff / Cleaver
-    ctx.strokeStyle = m.rarity === 'boss' ? '#F59E0B' : m.archetype === 'cultist' ? '#C084FC' : '#94A3B8';
-    ctx.lineWidth = m.rarity === 'boss' ? 4.5 : 2.5;
-    ctx.beginPath();
-    ctx.moveTo(4, m.radius * 0.7);
-    ctx.lineTo(m.radius * 1.45, m.radius * 0.45);
-    ctx.stroke();
-
-    // Armored Shoulders
-    ctx.fillStyle = bodyFill;
-    ctx.strokeStyle = m.chillTimer > 0 ? '#38BDF8' : m.shockTimer > 0 ? '#93C5FD' : m.rarity === 'boss' ? '#D4A853' : '#605773';
-    ctx.lineWidth = m.rarity === 'boss' ? 2.8 : 1.7;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, m.radius * 0.92, m.radius * 1.08, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Boss Iron Crown Spikes
-    if (m.rarity === 'boss') {
-      ctx.fillStyle = '#D4A853';
-      for (const oy of [-10, 0, 10]) {
-        ctx.beginPath();
-        ctx.moveTo(m.radius * 0.45, oy - 3);
-        ctx.lineTo(m.radius * 0.85, oy);
-        ctx.lineTo(m.radius * 0.45, oy + 3);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
-    // Glowing Eyes
-    ctx.fillStyle = m.rarity === 'boss' ? '#EF4444' : m.rarity === 'rare' ? '#FBBF24' : '#FCA5A5';
-    ctx.beginPath();
-    ctx.arc(m.radius * 0.45, -m.radius * 0.28, m.rarity === 'boss' ? 3.2 : 1.9, 0, Math.PI * 2);
-    ctx.arc(m.radius * 0.45, m.radius * 0.28, m.rarity === 'boss' ? 3.2 : 1.9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // HP Bar above damaged non-boss enemies
-    if (m.rarity !== 'boss' && m.hp < m.maxHp) {
-      const bw = m.radius * 2.4;
-      const pct = Math.max(0, m.hp / m.maxHp);
-      ctx.fillStyle = 'rgba(10, 9, 13, 0.88)';
-      ctx.fillRect(-bw / 2, -m.radius - 11, bw, 4.5);
-      ctx.fillStyle = m.rarity === 'rare' ? '#EAB308' : m.rarity === 'magic' ? '#60A5FA' : '#DC2626';
-      ctx.fillRect(-bw / 2, -m.radius - 11, bw * pct, 4.5);
-    }
-
-    ctx.restore();
-  }
-
-  private drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile) {
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    const ang = Math.atan2(p.vy, p.vx);
-
-    if (p.shape === 'spear' || p.shape === 'arrow') {
-      ctx.rotate(ang);
-      ctx.strokeStyle = p.color;
-      ctx.lineWidth = p.shape === 'spear' ? 4 : 2.8;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-16, 0);
-      ctx.lineTo(12, 0);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(-4, 0);
-      ctx.lineTo(12, 0);
-      ctx.stroke();
-    } else if (p.shape === 'dagger') {
-      ctx.rotate(p.spinAngle);
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.moveTo(11, 0);
-      ctx.lineTo(-4, 4.5);
-      ctx.lineTo(-9, 0);
-      ctx.lineTo(-4, -4.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = p.secondaryColor;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    } else {
-      const rg = ctx.createRadialGradient(0, 0, 1, 0, 0, p.radius * 2.1);
-      rg.addColorStop(0, '#FFFFFF');
-      rg.addColorStop(0.45, p.color);
-      rg.addColorStop(1, 'transparent');
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius * 2.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
   private formatNum(n: number): string {
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 10_000) return `${(n / 1_000).toFixed(1)}k`;
-    return `${n}`;
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+    if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
+    return String(n);
+  }
+
+  getRenderSnapshot(): IsometricWorldSnapshot {
+    return {
+      time: this.time,
+      biome: this.run.biome,
+      layoutVersion: this.layoutVersion,
+      origin: this.build.origin,
+      primarySkillColor: this.build.primarySkill.color,
+      px: this.px,
+      py: this.py,
+      pFacing: this.pFacing,
+      walkCycle: this.walkCycle,
+      swingAnim: this.swingAnim,
+      hp: this.hp,
+      maxHp: this.build.maxLife,
+      ward: this.ward,
+      maxWard: this.build.maxWard,
+      dashInvuln: this.dashInvuln,
+      screenShake: this.screenShake,
+      mouseWorldX: this.mouseWorldX,
+      mouseWorldY: this.mouseWorldY,
+      moveClickRing: this.moveClickRing,
+      portalOpen: this.portalOpen,
+      portalX: this.portalX,
+      portalY: this.portalY,
+      portalLabel:
+        this.run.mode === 'campaign'
+          ? this.run.nextZoneLabel
+            ? `PORTAL -> ${this.run.nextZoneLabel.toUpperCase()}`
+            : 'CAMPAIGN COMPLETE — OPEN ATLAS MAP DEVICE'
+          : 'MAP CLEARED — RETURN TO MAP DEVICE',
+      pillars: this.pillars,
+      braziers: this.braziers,
+      interactables: this.interactables,
+      monsters: this.monsters,
+      projectiles: this.projectiles,
+      slashArcs: this.slashArcs,
+      shockwaves: this.shockwaves,
+      chainArcs: this.chainArcs,
+      telegraphs: this.telegraphs,
+      dashGhosts: this.dashGhosts,
+      particles: this.particles,
+      dmgNumbers: this.dmgNumbers,
+      lootBeams: this.lootBeams,
+      remoteAllies: Array.from(this.remoteAllies.values()),
+    };
   }
 }

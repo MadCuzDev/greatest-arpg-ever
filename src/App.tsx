@@ -1,16 +1,33 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, RotateCcw, Upload, X } from 'lucide-react';
 import {
+  ArrowLeft,
+  Download,
+  Keyboard,
+  LogOut,
+  MousePointer2,
+  Play,
+  RotateCcw,
+  Settings,
+  Upload,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  ATLAS_MAPS,
   buildCampaignRun,
   buildPinnacleRun,
   buildWaystoneRun,
   CAMPAIGN_ZONES,
+  doesMapMeetBonusObjective,
+  generateMapItemForDef,
   generateWaystone,
   rollWaystoneWithOrb,
   sumAtlasEffects,
 } from './game/data/atlas';
 import {
   applyCurrencyToItem,
+  generateBossSignatureUnique,
   generateDivinitySlate,
   generateDroppedItem,
   generatePassiveJewel,
@@ -39,12 +56,28 @@ import {
   DropLogEntry,
   GameState,
   LootFilterConfig,
+  MovementMode,
   OriginId,
   SkillId,
   SupportGemId,
 } from './game/types';
+import type { User } from 'firebase/auth';
+import { CoopSocketClient, detectCoopTransport, fetchLiveServerRooms } from './game/coopClient';
+import { CoopChatMessage, CoopPartyListing, CoopRoomSnapshot } from './game/coopTypes';
+import {
+  closeHostedParty,
+  fetchPublicParties,
+  loadExileFromCloud,
+  registerPublicParty,
+  saveExileToCloud,
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuth,
+  updateHostedParty,
+} from './game/firebase';
 import { ArenaCanvas, DrawerPanelId } from './components/ArenaCanvas';
 import { AtlasPanel } from './components/AtlasPanel';
+import { CoopPanel } from './components/CoopPanel';
 import { ForgeSanctumPanel } from './components/ForgeSanctumPanel';
 import { GearSlatesPanel } from './components/GearSlatesPanel';
 import { OriginSelect } from './components/OriginSelect';
@@ -78,13 +111,41 @@ function pickWeightedCurrency(): CurrencyId {
 export default function App() {
   const [state, setState] = useState<GameState>(() => loadSavedState() || createInitialGameState('vanguard', false));
   const [activeDrawer, setActiveDrawer] = useState<DrawerPanelId>(null);
+  const [escapeMenuOpen, setEscapeMenuOpen] = useState(false);
+  const [escapeView, setEscapeView] = useState<'main' | 'settings'>('main');
   const [focusedForgeItemId, setFocusedForgeItemId] = useState<string | null>(null);
   const [lastCraftMessage, setLastCraftMessage] = useState<string>('');
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
 
+  // Firebase Auth, Cloud Save & Real-Time Online Co-op State
+  const [user, setUser] = useState<User | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<string>('');
+  const [coopConnection, setCoopConnection] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [coopRoom, setCoopRoom] = useState<CoopRoomSnapshot | null>(null);
+  const [localClientId, setLocalClientId] = useState<string | null>(null);
+  const [coopError, setCoopError] = useState<string>('');
+  const [chatMessages, setChatMessages] = useState<CoopChatMessage[]>([]);
+  const [publicParties, setPublicParties] = useState<CoopPartyListing[]>([]);
+  const [loadingParties, setLoadingParties] = useState(false);
+
   const engineRef = useRef<ArpgCombatEngine | null>(null);
+  const coopClientRef = useRef<CoopSocketClient | null>(null);
+  const coopRoomRef = useRef<CoopRoomSnapshot | null>(null);
+  coopRoomRef.current = coopRoom;
+  const localClientIdRef = useRef<string | null>(null);
+  localClientIdRef.current = localClientId;
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
+  const hostedPartyDocIdRef = useRef<string | null>(null);
+  const lastPartySyncKeyRef = useRef<string>('');
+  const pendingInviteCodeRef = useRef<string | null>(
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('party')?.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || null
+      : null
+  );
+
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -108,7 +169,7 @@ export default function App() {
     liveDps: 0,
     zoneClears: 0,
     deaths: 0,
-    exileAction: 'WASD or Click to Move',
+    exileAction: 'WASD to Move · Left-Click to Attack or Loot',
     dashCdRemaining: 0,
     dashMaxCd: 2.4,
     primaryCdRatio: 0,
@@ -121,6 +182,8 @@ export default function App() {
     ],
     groundLootCount: 0,
     autoPilot: false,
+    movementMode: state.movementMode || 'wasd',
+    portalsRemaining: state.activeRun.portalsRemaining ?? null,
   }));
 
   useEffect(() => {
@@ -145,8 +208,9 @@ export default function App() {
       onMonsterKilled: ({ isRare, isMagic, isBoss, xp, x, y }) => {
         setState((prev) => {
           const atlasFx = sumAtlasEffects(prev.allocatedAtlasNodes);
-          const iiqTotal = prev.activeRun.iiq + buildRef.current.itemQuantity;
-          const iirTotal = prev.activeRun.iir + buildRef.current.itemRarity;
+          const partyLootBonus = coopRoomRef.current?.partyLootBonusPct || 0;
+          const iiqTotal = prev.activeRun.iiq + buildRef.current.itemQuantity + partyLootBonus;
+          const iirTotal = prev.activeRun.iir + buildRef.current.itemRarity + partyLootBonus;
           const iiqMult = 1 + iiqTotal / 100;
 
           let level = prev.level;
@@ -207,6 +271,29 @@ export default function App() {
 
           const itemChance = isBoss ? 1.0 : isRare ? 0.65 : isMagic ? 0.2 : 0.065;
           if (Math.random() < itemChance) {
+            // Act Boss Signature Unique Drop (guaranteed first clear of that Act Boss, 65% on repeat farms!)
+            if (isBoss && prev.activeRun.bossVariant && prev.activeRun.bossVariant !== 'pinnacle_sovereign') {
+              const actZone = CAMPAIGN_ZONES.find((z) => z.id === prev.activeRun.zoneId);
+              const isFirstActClear = actZone ? !prev.completedActBosses.includes(actZone.act) : false;
+              if ((isFirstActClear || Math.random() < 0.65) && inventory.length < 36) {
+                const sigUnique = generateBossSignatureUnique(
+                  prev.activeRun.bossVariant,
+                  prev.activeRun.areaLevel,
+                  atlasFx.uniqueLpChancePct + 55
+                );
+                if (sigUnique) {
+                  inventory.unshift(sigUnique);
+                  engineRef.current?.spawnLootVisual(
+                    x,
+                    y,
+                    `${sigUnique.name} (${sigUnique.legendaryPotential ?? 1} LP)`,
+                    'unique'
+                  );
+                  pushDrop(`Act Boss Unique: ${sigUnique.name} (${sigUnique.legendaryPotential ?? 1} LP)`, 'unique');
+                }
+              }
+            }
+
             const dropCount =
               isBoss && (prev.activeRun.mode === 'pinnacle' || Math.random() * 100 < atlasFx.bossDoubleDropPct)
                 ? 2
@@ -264,26 +351,56 @@ export default function App() {
             pushDrop(`Passive Jewel: ${jw.name}`, 'rare');
           }
 
-          if (isBoss) {
-            if (prev.activeRun.mode === 'atlas' || prev.unlockedCampaignIndex >= 4) {
+          // Path of Exile Map Drops (unlocked only after Campaign completion or inside Atlas Maps)
+          const canDropMaps = prev.campaignCompleted || prev.activeRun.mode === 'atlas';
+          if (canDropMaps && waystones.length < 28) {
+            const baseMapChance = isBoss
+              ? 1.0
+              : prev.activeRun.mode === 'atlas'
+                ? isRare
+                  ? 0.16
+                  : isMagic
+                    ? 0.045
+                    : 0.012
+                : 0;
+            const mapChance = Math.min(1.0, baseMapChance * (1 + atlasFx.waystoneSustainPct / 150));
+            if (mapChance > 0 && Math.random() < mapChance) {
               const curTier = prev.activeRun.waystone?.tier || 1;
-              const nextTier = Math.min(16, curTier + (Math.random() < 0.72 + atlasFx.waystoneSustainPct / 200 ? 1 : 0));
-              if (waystones.length < 20) {
-                const ws = generateWaystone(nextTier, Math.random() < 0.35 ? 'rare' : 'normal');
-                waystones.unshift(ws);
-                engineRef.current?.spawnLootVisual(x, y, `T${ws.tier} WAYSTONE`, 'rare');
-                pushDrop(`T${ws.tier} ${ws.name} Waystone`, 'waystone');
+              const atlasTierBonusPct = prev.bonusCompletedAtlasMaps.length * 6 + atlasFx.waystoneSustainPct;
+              const guaranteedUp = Math.floor(atlasTierBonusPct / 100);
+              const rollUp = Math.random() * 100 < atlasTierBonusPct % 100 ? 1 : 0;
+              const maxAllowedTier = isBoss ? curTier + 2 : isRare || isMagic ? curTier + 1 : curTier;
+              const dropTier = Math.max(1, Math.min(16, Math.min(maxAllowedTier, curTier + guaranteedUp + rollUp)));
+
+              // PoE Connected Map Drop Pool: favor maps connected to current Atlas node + already completed maps
+              let preferredIds: string[] = [];
+              if (prev.activeRun.waystone?.mapId) {
+                const curDef = ATLAS_MAPS.find((m) => m.id === prev.activeRun.waystone?.mapId);
+                if (curDef) {
+                  preferredIds = [...curDef.connectedTo, ...prev.completedAtlasMaps];
+                }
+              } else {
+                preferredIds = [ATLAS_MAPS[0].id, ...prev.completedAtlasMaps];
               }
+
+              const mapRarity =
+                isBoss && Math.random() < 0.3 ? 'rare' : Math.random() < 0.25 ? 'magic' : 'normal';
+              const ws = generateWaystone(dropTier, mapRarity, preferredIds);
+              waystones.unshift(ws);
+              engineRef.current?.spawnLootVisual(x, y, `T${ws.tier} ${ws.name.toUpperCase()} MAP`, 'rare');
+              pushDrop(`T${ws.tier} ${ws.name} Map`, 'waystone');
             }
-            if (prev.activeRun.mode === 'atlas' && (prev.activeRun.waystone?.tier || 0) >= 4) {
-              const crestChance = Math.min(0.9, 0.38 * (1 + atlasFx.crestDropPct / 100));
-              if (Math.random() < crestChance) {
-                const crestIds: CrestId[] = ['crest_ember', 'crest_rime', 'crest_tempest', 'crest_void'];
-                const picked = crestIds[Math.floor(Math.random() * crestIds.length)];
-                crests[picked] += 1;
-                engineRef.current?.spawnLootVisual(x, y, 'PINNACLE CREST', 'unique');
-                pushDrop(`Dropped ${picked.replace('crest_', '').toUpperCase()} Crest`, 'boss');
-              }
+          }
+
+          // Pinnacle Crest Fragments drop from Red Map Bosses (T11-T16)
+          if (isBoss && prev.activeRun.mode === 'atlas' && (prev.activeRun.waystone?.tier || 0) >= 11) {
+            const crestChance = Math.min(0.95, 0.42 * (1 + atlasFx.crestDropPct / 100));
+            if (Math.random() < crestChance) {
+              const crestIds: CrestId[] = ['crest_ember', 'crest_rime', 'crest_tempest', 'crest_void'];
+              const picked = crestIds[Math.floor(Math.random() * crestIds.length)];
+              crests[picked] += 1;
+              engineRef.current?.spawnLootVisual(x, y, 'PINNACLE CREST', 'unique');
+              pushDrop(`Dropped ${picked.replace('crest_', '').toUpperCase()} Crest`, 'boss');
             }
           }
 
@@ -308,6 +425,10 @@ export default function App() {
       onZoneCleared: (run: ActiveRunTarget) => {
         setState((prev) => {
           let unlockedCampaignIndex = prev.unlockedCampaignIndex;
+          let campaignCompleted = prev.campaignCompleted;
+          const completedActBosses = [...prev.completedActBosses];
+          const completedAtlasMaps = [...prev.completedAtlasMaps];
+          const bonusCompletedAtlasMaps = [...prev.bonusCompletedAtlasMaps];
           let highestAtlasTier = prev.highestAtlasTier;
           let atlasPointsTotal = prev.atlasPointsTotal;
           let pinnacleKills = prev.pinnacleKills;
@@ -316,33 +437,66 @@ export default function App() {
 
           if (run.mode === 'campaign') {
             const idx = CAMPAIGN_ZONES.findIndex((z) => z.id === run.zoneId);
+            const clearedZone = idx >= 0 ? CAMPAIGN_ZONES[idx] : null;
+
+            if (clearedZone?.isActBoss && !completedActBosses.includes(clearedZone.act)) {
+              completedActBosses.push(clearedZone.act);
+              recentDrops.unshift({
+                id: nextUid('actb'),
+                timestamp: Date.now(),
+                text: `Act ${clearedZone.act} Boss Defeated: ${clearedZone.bossName}! (+1 Passive Point)`,
+                rarity: 'boss',
+              });
+            }
+
             if (idx >= unlockedCampaignIndex && unlockedCampaignIndex < CAMPAIGN_ZONES.length - 1) {
               unlockedCampaignIndex = idx + 1;
+              const nextZ = CAMPAIGN_ZONES[unlockedCampaignIndex];
               recentDrops.unshift({
                 id: nextUid('clr'),
                 timestamp: Date.now(),
-                text: `Unlocked Act ${unlockedCampaignIndex + 1}: ${CAMPAIGN_ZONES[unlockedCampaignIndex].name}`,
+                text: `Unlocked Act ${nextZ.act}-${nextZ.zoneNumber}: ${nextZ.name} — Step into Portal!`,
                 rarity: 'boss',
               });
-            } else if (idx === CAMPAIGN_ZONES.length - 1 && highestAtlasTier === 0) {
-              highestAtlasTier = 1;
-              atlasPointsTotal += 2;
-              waystones.unshift(generateWaystone(1, 'rare'));
+            }
+
+            if (idx === CAMPAIGN_ZONES.length - 1 && !campaignCompleted) {
+              campaignCompleted = true;
+              highestAtlasTier = Math.max(1, highestAtlasTier);
+              waystones.unshift(
+                generateMapItemForDef(ATLAS_MAPS[0], 'magic'),
+                generateMapItemForDef(ATLAS_MAPS[0], 'normal'),
+                generateMapItemForDef(ATLAS_MAPS[0], 'normal')
+              );
               recentDrops.unshift({
                 id: nextUid('atl'),
                 timestamp: Date.now(),
-                text: 'Atlas of Embers Unlocked! Received Rare T1 Waystone',
+                text: 'CAMPAIGN COMPLETE! Unlocked PoE Atlas of Worlds, Map Device & 3 Starter T1 Maps!',
                 rarity: 'unique',
               });
             }
           } else if (run.mode === 'atlas' && run.waystone) {
+            const mapId = run.waystone.mapId;
+            if (!completedAtlasMaps.includes(mapId)) {
+              completedAtlasMaps.push(mapId);
+            }
             if (run.waystone.tier > highestAtlasTier) {
               highestAtlasTier = run.waystone.tier;
+            }
+            if (doesMapMeetBonusObjective(run.waystone) && !bonusCompletedAtlasMaps.includes(mapId)) {
+              bonusCompletedAtlasMaps.push(mapId);
               atlasPointsTotal += 1;
               recentDrops.unshift({
-                id: nextUid('atp'),
+                id: nextUid('atb'),
                 timestamp: Date.now(),
-                text: `Conquered T${run.waystone.tier} Map! +1 Atlas Point`,
+                text: `Atlas Bonus Objective Complete: T${run.waystone.tier} ${run.waystone.name} (+1 Atlas Point & +6% +1 Tier Map Drops)!`,
+                rarity: 'unique',
+              });
+            } else {
+              recentDrops.unshift({
+                id: nextUid('atc'),
+                timestamp: Date.now(),
+                text: `Map Boss Defeated: T${run.waystone.tier} ${run.waystone.name}`,
                 rarity: 'waystone',
               });
             }
@@ -352,7 +506,7 @@ export default function App() {
             recentDrops.unshift({
               id: nextUid('pin'),
               timestamp: Date.now(),
-              text: 'THE ASHEN SOVEREIGN HAS FALLEN!',
+              text: 'THE ASHEN SOVEREIGN HAS FALLEN! (+2 Atlas Passive Points)',
               rarity: 'legendary',
             });
           }
@@ -360,6 +514,10 @@ export default function App() {
           return {
             ...prev,
             unlockedCampaignIndex,
+            campaignCompleted,
+            completedActBosses,
+            completedAtlasMaps,
+            bonusCompletedAtlasMaps,
             highestAtlasTier,
             atlasPointsTotal,
             pinnacleKills,
@@ -367,6 +525,103 @@ export default function App() {
             recentDrops: recentDrops.slice(0, 12),
           };
         });
+      },
+      onInteractableOpened: ({ kind, label, x, y }) => {
+        setState((prev) => {
+          const currencies = { ...prev.currencies };
+          const inventory = [...prev.inventory];
+          const recentDrops = [...prev.recentDrops];
+          let gold = prev.gold;
+
+          if (kind === 'chest') {
+            gold += 95;
+            for (let c = 0; c < 2; c++) {
+              const cid = pickWeightedCurrency();
+              currencies[cid] = (currencies[cid] || 0) + 1;
+              if (c === 0) engineRef.current?.spawnLootVisual(x, y, `${cid.toUpperCase()} ORB`, 'currency');
+            }
+            const dropped = generateDroppedItem(
+              prev.activeRun.areaLevel + 1,
+              prev.activeRun.iir + buildRef.current.itemRarity + 140,
+              30,
+              25,
+              false
+            );
+            if (inventory.length < 36) {
+              inventory.unshift(dropped);
+              const tier = dropped.rarity === 'unique' ? 'unique' : dropped.rarity === 'exalted' ? 'exalted' : 'rare';
+              engineRef.current?.spawnLootVisual(x, y, dropped.name, tier);
+              recentDrops.unshift({
+                id: nextUid('ch'),
+                timestamp: Date.now(),
+                text: `${label}: ${dropped.name}`,
+                rarity: tier,
+              });
+            }
+          } else {
+            recentDrops.unshift({
+              id: nextUid('shr'),
+              timestamp: Date.now(),
+              text: `Activated ${label}`,
+              rarity: 'waystone',
+            });
+          }
+
+          return {
+            ...prev,
+            gold,
+            currencies,
+            inventory,
+            recentDrops: recentDrops.slice(0, 12),
+          };
+        });
+      },
+      onEnterPortal: (run: ActiveRunTarget) => {
+        arpgAudio.playLevelUp();
+        const activeCoop = coopRoomRef.current;
+        const isCoopHost = !activeCoop || activeCoop.hostClientId === localClientIdRef.current;
+
+        if (run.mode === 'campaign' && run.nextZoneId) {
+          const nextZone = CAMPAIGN_ZONES.find((z) => z.id === run.nextZoneId);
+          if (nextZone) {
+            if (!isCoopHost) return; // Wait for Party Leader to transition the party
+            const nextRun = buildCampaignRun(nextZone);
+            if (activeCoop) {
+              coopClientRef.current?.changeZone(nextRun);
+            } else {
+              setState((prev) => ({ ...prev, activeRun: nextRun }));
+            }
+            return;
+          }
+        }
+        // Finale or completed Atlas/Pinnacle map portal -> open Map Device & return safely to Act 4 Hub
+        if (run.mode !== 'campaign') {
+          const hubZone = CAMPAIGN_ZONES[CAMPAIGN_ZONES.length - 1];
+          const hubRun = buildCampaignRun(hubZone);
+          if (activeCoop && isCoopHost) {
+            coopClientRef.current?.changeZone(hubRun);
+          } else if (!activeCoop) {
+            setState((prev) => ({ ...prev, activeRun: hubRun }));
+          }
+        }
+        setActiveDrawer('atlas');
+      },
+      onMapPortalsExhausted: (run: ActiveRunTarget) => {
+        const hubZone = CAMPAIGN_ZONES[CAMPAIGN_ZONES.length - 1];
+        setState((prev) => ({
+          ...prev,
+          activeRun: buildCampaignRun(hubZone),
+          recentDrops: [
+            {
+              id: nextUid('fail'),
+              timestamp: Date.now(),
+              text: `Map Failed (0/6 Portals): ${run.name} — Returned to Map Device`,
+              rarity: 'boss' as const,
+            },
+            ...prev.recentDrops,
+          ].slice(0, 12),
+        }));
+        setActiveDrawer('atlas');
       },
     }),
     []
@@ -377,6 +632,59 @@ export default function App() {
   }, []);
 
   const handleCloseDrawer = useCallback(() => setActiveDrawer(null), []);
+
+  const handleEscapeKey = useCallback(() => {
+    if (saveModalOpen) {
+      setSaveModalOpen(false);
+      return;
+    }
+    if (escapeMenuOpen) {
+      if (escapeView === 'settings') {
+        setEscapeView('main');
+      } else {
+        setEscapeMenuOpen(false);
+      }
+      return;
+    }
+    if (activeDrawer) {
+      setActiveDrawer(null);
+      return;
+    }
+    setEscapeView('main');
+    setEscapeMenuOpen(true);
+  }, [activeDrawer, escapeMenuOpen, escapeView, saveModalOpen]);
+
+  const handleOpenEscapeMenu = useCallback(() => {
+    setActiveDrawer(null);
+    setEscapeView('main');
+    setEscapeMenuOpen(true);
+  }, []);
+
+  const handleSetMovementMode = useCallback((mode: MovementMode) => {
+    setState((prev) => {
+      const next = { ...prev, movementMode: mode };
+      persistState(next);
+      return next;
+    });
+  }, []);
+
+  const handleCloseGame = useCallback(() => {
+    persistState(stateRef.current);
+    setEscapeMenuOpen(false);
+    setEscapeView('main');
+    setActiveDrawer(null);
+    setSaveModalOpen(false);
+    setState((prev) => ({ ...prev, started: false, paused: false }));
+  }, []);
+
+  const handleContinueSaved = useCallback(() => {
+    const saved = loadSavedState();
+    if (saved) {
+      setState({ ...saved, started: true, paused: false });
+    } else {
+      setState((prev) => ({ ...prev, started: true, paused: false }));
+    }
+  }, []);
 
   const handleBeginExile = useCallback((origin: OriginId) => {
     const fresh = createInitialGameState(origin, true);
@@ -692,10 +1000,384 @@ export default function App() {
     });
   }, []);
 
+  const combatEventsRef = useRef(combatEvents);
+  combatEventsRef.current = combatEvents;
+
+  const getPlayerCoopIdentity = useCallback(() => {
+    const s = stateRef.current;
+    const b = buildRef.current;
+    const u = userRef.current;
+    return {
+      uid: u?.uid || null,
+      name: (u?.displayName?.split(' ')[0] || s.exileName || ORIGINS[s.origin].name).slice(0, 24),
+      origin: s.origin,
+      level: s.level,
+      maxHp: b.maxLife,
+      maxWard: b.maxWard,
+      primarySkillId: s.primarySkillId,
+    };
+  }, []);
+
+  const attachCoopBridgeToEngine = useCallback(() => {
+    const eng = engineRef.current;
+    const client = coopClientRef.current;
+    if (!eng || !client) return;
+    eng.setCoopBridge({
+      onLocalState: (st) => {
+        client.sendPlayerState({
+          ...st,
+          level: stateRef.current.level,
+        });
+      },
+      onLocalCast: (cast) => client.sendCast(cast),
+      onLocalHit: (hit) => client.sendCombatHit(hit),
+      onLocalDied: () => client.sendPlayerDied(),
+    });
+  }, []);
+
+  const ensureCoopClient = useCallback(() => {
+    if (coopClientRef.current) return coopClientRef.current;
+    const client = new CoopSocketClient({
+      onConnectionChange: (st) => setCoopConnection(st),
+      onWelcome: (cid) => {
+        localClientIdRef.current = cid;
+        setLocalClientId(cid);
+      },
+      onRoomJoined: (snapshot, history) => {
+        setCoopError('');
+        setCoopRoom(snapshot);
+        setChatMessages(history);
+        setState((prev) => ({ ...prev, activeRun: snapshot.run }));
+        window.setTimeout(() => {
+          attachCoopBridgeToEngine();
+          engineRef.current?.applyCoopRoomTick(snapshot, localClientIdRef.current);
+        }, 60);
+
+        // Publish public/private party record in Firestore if host & signed in
+        const u = userRef.current;
+        if (u && u.emailVerified && snapshot.hostClientId === localClientIdRef.current) {
+          void registerPublicParty(u, {
+            roomCode: snapshot.roomCode,
+            name: snapshot.partyName,
+            hostName: getPlayerCoopIdentity().name,
+            hostOrigin: stateRef.current.origin,
+            hostLevel: stateRef.current.level,
+            zoneName: snapshot.run.name,
+            areaLevel: snapshot.run.areaLevel,
+            mode: snapshot.run.mode,
+            visibility: snapshot.visibility,
+          }).then((docId) => {
+            if (docId) hostedPartyDocIdRef.current = docId;
+          });
+        }
+      },
+      onRoomError: (msg) => {
+        setCoopError(msg);
+        if (msg.toLowerCase().includes('closed')) {
+          engineRef.current?.setCoopBridge(null);
+          setCoopRoom(null);
+          setChatMessages([]);
+        }
+      },
+      onRoomTick: (tick) => {
+        setCoopRoom((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            members: tick.members,
+            monsters: tick.monsters,
+            killsInZone: tick.killsInZone,
+            killsToBoss: tick.killsToBoss,
+            bossActive: tick.bossActive,
+            bossHp: tick.bossHp,
+            bossMaxHp: tick.bossMaxHp,
+            bossPhase: tick.bossPhase,
+            exitPortalOpen: tick.exitPortalOpen,
+            portalsRemaining: tick.portalsRemaining,
+            partyLifeMult: tick.partyLifeMult,
+            partyLootBonusPct: tick.partyLootBonusPct,
+            hostClientId: tick.hostClientId,
+          };
+        });
+        engineRef.current?.applyCoopRoomTick(tick, localClientIdRef.current);
+
+        // Keep Firestore party member count / zone synced cleanly when changed (host only)
+        const u = userRef.current;
+        const docId = hostedPartyDocIdRef.current;
+        const curRoom = coopRoomRef.current;
+        if (u && docId && curRoom && tick.hostClientId === localClientIdRef.current) {
+          const syncKey = `${curRoom.run.name}|${tick.members.length}|${stateRef.current.level}`;
+          if (syncKey !== lastPartySyncKeyRef.current) {
+            lastPartySyncKeyRef.current = syncKey;
+            void updateHostedParty(u, docId, {
+              zoneName: curRoom.run.name,
+              areaLevel: curRoom.run.areaLevel,
+              mode: curRoom.run.mode,
+              hostLevel: stateRef.current.level,
+              memberCount: tick.members.length,
+            });
+          }
+        }
+      },
+      onZoneChanged: (snapshot) => {
+        setCoopRoom(snapshot);
+        setState((prev) => ({ ...prev, activeRun: snapshot.run }));
+        window.setTimeout(() => {
+          attachCoopBridgeToEngine();
+          engineRef.current?.applyCoopRoomTick(snapshot, localClientIdRef.current);
+        }, 80);
+      },
+      onRemoteCast: (cast) => {
+        engineRef.current?.applyRemoteCast(cast);
+      },
+      onCombatDamage: (hit) => {
+        engineRef.current?.applyCoopDamage(hit, localClientIdRef.current);
+      },
+      onMonsterKilled: (kill) => {
+        engineRef.current?.applyCoopMonsterKilled(kill);
+        combatEventsRef.current.onMonsterKilled({
+          isRare: kill.isRare,
+          isMagic: kill.isMagic,
+          isBoss: kill.isBoss,
+          xp: kill.xp,
+          x: kill.x,
+          y: kill.y,
+        });
+      },
+      onZoneCleared: (run) => {
+        combatEventsRef.current.onZoneCleared(run);
+      },
+      onPortalsExhausted: (run) => {
+        combatEventsRef.current.onMapPortalsExhausted?.(run);
+      },
+      onChatMessage: (msg) => {
+        setChatMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [...prev, msg].slice(-40);
+        });
+      },
+    });
+    coopClientRef.current = client;
+    return client;
+  }, [attachCoopBridgeToEngine, getPlayerCoopIdentity]);
+
+  // Subscribe to Firebase Auth & debounced periodic cloud exile backup
+  useEffect(() => {
+    const unsub = subscribeAuth((u) => {
+      setUser(u);
+      if (u) {
+        setCloudStatus('Connected to Firebase Cloud');
+      } else {
+        setCloudStatus('');
+      }
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!state.started || !user) return;
+    const id = window.setInterval(() => {
+      void saveExileToCloud(user, stateRef.current).then(() => {
+        setCloudStatus(`Auto-synced at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+      }).catch(() => {
+        // Logged via handleFirestoreError
+      });
+    }, 45000);
+    return () => window.clearInterval(id);
+  }, [state.started, user]);
+
+  const [prefillJoinCode, setPrefillJoinCode] = useState<string>('');
+
+  // Auto-join ?party=CODE invite link once exile is started
+  useEffect(() => {
+    if (!state.started || !pendingInviteCodeRef.current || coopRoom) return;
+    const code = pendingInviteCodeRef.current;
+    pendingInviteCodeRef.current = null;
+    void detectCoopTransport().then((mode) => {
+      if (mode === 'firestore' && !userRef.current?.emailVerified) {
+        setPrefillJoinCode(code);
+        setCoopError(`Party invite ${code} ready — click Join Co-op Instance to sign in with Google and enter.`);
+        setActiveDrawer('coop');
+        return;
+      }
+      const client = ensureCoopClient();
+      client.joinRoom({ roomCode: code, player: getPlayerCoopIdentity() });
+    });
+  }, [state.started, coopRoom, ensureCoopClient, getPlayerCoopIdentity]);
+
+  // Clean up WebSocket & hosted Firestore party doc on unmount
+  useEffect(() => {
+    return () => {
+      const u = userRef.current;
+      const docId = hostedPartyDocIdRef.current;
+      if (u && docId) void closeHostedParty(u, docId);
+      coopClientRef.current?.disconnect();
+    };
+  }, []);
+
+  const handleSignInGoogle = useCallback(async () => {
+    try {
+      setCloudStatus('Signing in...');
+      const u = await signInWithGoogle();
+      if (u) {
+        setCloudStatus(`Signed in as ${u.displayName || u.email}`);
+      }
+    } catch (err) {
+      setCloudStatus(err instanceof Error ? err.message : 'Sign-in cancelled.');
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    if (userRef.current && hostedPartyDocIdRef.current) {
+      await closeHostedParty(userRef.current, hostedPartyDocIdRef.current);
+      hostedPartyDocIdRef.current = null;
+    }
+    await signOutUser();
+    setCloudStatus('Signed out');
+  }, []);
+
+  const handleSaveCloud = useCallback(async () => {
+    const u = userRef.current;
+    if (!u) return;
+    try {
+      setCloudStatus('Saving exile to Firebase Cloud...');
+      await saveExileToCloud(u, stateRef.current);
+      setCloudStatus(`Saved Lv ${stateRef.current.level} Exile to Cloud`);
+    } catch {
+      setCloudStatus('Cloud save failed — check connection.');
+    }
+  }, []);
+
+  const handleLoadCloud = useCallback(async () => {
+    const u = userRef.current;
+    if (!u) return;
+    try {
+      setCloudStatus('Loading cloud exile...');
+      const loaded = await loadExileFromCloud(u);
+      if (loaded) {
+        persistState({ ...loaded, started: true, paused: false });
+        setState({ ...loaded, started: true, paused: false });
+        setCloudStatus(`Loaded Lv ${loaded.level} Exile from Cloud`);
+      } else {
+        setCloudStatus('No cloud exile found yet — click Save Cloud first.');
+      }
+    } catch {
+      setCloudStatus('Cloud load failed — check connection.');
+    }
+  }, []);
+
+  const handleRefreshParties = useCallback(async () => {
+    setLoadingParties(true);
+    try {
+      const [liveRooms, firestoreRooms] = await Promise.all([
+        fetchLiveServerRooms(),
+        fetchPublicParties(userRef.current).catch(() => []),
+      ]);
+      const byCode = new Map<string, CoopPartyListing>();
+      for (const r of firestoreRooms) {
+        if (r.roomCode) byCode.set(r.roomCode, r);
+      }
+      // Prefer live WebSocket server telemetry when both exist
+      for (const r of liveRooms) {
+        if (r.roomCode) byCode.set(r.roomCode, r);
+      }
+      setPublicParties(Array.from(byCode.values()));
+    } finally {
+      setLoadingParties(false);
+    }
+  }, []);
+
+  const handleCreateParty = useCallback(
+    async (partyName: string, visibility: 'public' | 'private') => {
+      setCoopError('');
+      const mode = await detectCoopTransport();
+      if (mode === 'firestore' && !userRef.current?.emailVerified) {
+        try {
+          setCloudStatus('Signing in for online co-op...');
+          const signedIn = await signInWithGoogle();
+          if (!signedIn || !signedIn.emailVerified) {
+            setCoopError('Google sign-in is required to host online co-op on GitHub Pages.');
+            return;
+          }
+          userRef.current = signedIn;
+          setUser(signedIn);
+        } catch {
+          setCoopError('Sign-in cancelled. Sign in with Google to host online co-op.');
+          return;
+        }
+      }
+      const client = ensureCoopClient();
+      client.createRoom({
+        partyName,
+        visibility,
+        player: getPlayerCoopIdentity(),
+        run: stateRef.current.activeRun,
+      });
+    },
+    [ensureCoopClient, getPlayerCoopIdentity]
+  );
+
+  const handleJoinParty = useCallback(
+    async (roomCode: string) => {
+      setCoopError('');
+      const mode = await detectCoopTransport();
+      if (mode === 'firestore' && !userRef.current?.emailVerified) {
+        try {
+          setCloudStatus('Signing in for online co-op...');
+          const signedIn = await signInWithGoogle();
+          if (!signedIn || !signedIn.emailVerified) {
+            setCoopError('Google sign-in is required to join online co-op on GitHub Pages.');
+            return;
+          }
+          userRef.current = signedIn;
+          setUser(signedIn);
+        } catch {
+          setCoopError('Sign-in cancelled. Sign in with Google to join online co-op.');
+          return;
+        }
+      }
+      const client = ensureCoopClient();
+      client.joinRoom({
+        roomCode,
+        player: getPlayerCoopIdentity(),
+      });
+    },
+    [ensureCoopClient, getPlayerCoopIdentity]
+  );
+
+  const handleLeaveParty = useCallback(() => {
+    const u = userRef.current;
+    const docId = hostedPartyDocIdRef.current;
+    if (u && docId) {
+      void closeHostedParty(u, docId);
+      hostedPartyDocIdRef.current = null;
+    }
+    coopClientRef.current?.leaveRoom();
+    engineRef.current?.setCoopBridge(null);
+    setCoopRoom(null);
+    setChatMessages([]);
+    setCoopError('');
+  }, []);
+
+  const handleSendChat = useCallback((text: string) => {
+    coopClientRef.current?.sendChat(text);
+  }, []);
+
   const handleEnterCampaignZone = useCallback((zoneIndex: number) => {
     const zone = CAMPAIGN_ZONES[zoneIndex];
     if (!zone) return;
-    setState((prev) => ({ ...prev, activeRun: buildCampaignRun(zone) }));
+    const nextRun = buildCampaignRun(zone);
+    const activeCoop = coopRoomRef.current;
+    if (activeCoop) {
+      if (activeCoop.hostClientId !== localClientIdRef.current) {
+        setCoopError('Only the Party Leader can change zones in Online Co-op.');
+        setActiveDrawer('coop');
+        return;
+      }
+      coopClientRef.current?.changeZone(nextRun);
+    } else {
+      setState((prev) => ({ ...prev, activeRun: nextRun }));
+    }
     setActiveDrawer(null);
   }, []);
 
@@ -715,27 +1397,36 @@ export default function App() {
   }, []);
 
   const handleOpenWaystonePortal = useCallback((wsId: string) => {
-    setState((prev) => {
-      const ws = prev.waystones.find((w) => w.id === wsId);
-      if (!ws) return prev;
-      const atlasFx = sumAtlasEffects(prev.allocatedAtlasNodes);
-      arpgAudio.playLevelUp();
-      return {
-        ...prev,
-        waystones: prev.waystones.filter((w) => w.id !== wsId),
-        activeRun: buildWaystoneRun(ws, atlasFx.packSizePct),
-      };
-    });
+    const activeCoop = coopRoomRef.current;
+    if (activeCoop && activeCoop.hostClientId !== localClientIdRef.current) {
+      setCoopError('Only the Party Leader can open Atlas Maps in Online Co-op.');
+      setActiveDrawer('coop');
+      return;
+    }
+    const cur = stateRef.current;
+    const ws = cur.waystones.find((w) => w.id === wsId);
+    if (!ws) return;
+    const atlasFx = sumAtlasEffects(cur.allocatedAtlasNodes);
+    const launchedRun = buildWaystoneRun(ws, atlasFx.packSizePct);
+    arpgAudio.playLevelUp();
+
+    setState((prev) => ({
+      ...prev,
+      waystones: prev.waystones.filter((w) => w.id !== wsId),
+      activeRun: activeCoop ? prev.activeRun : launchedRun,
+    }));
+    if (activeCoop) {
+      coopClientRef.current?.changeZone(launchedRun);
+    }
     setActiveDrawer(null);
   }, []);
 
-  const handleCraftStarterWaystone = useCallback(() => {
+  const handleBuyStarterMap = useCallback(() => {
     setState((prev) => {
-      if (prev.gold < 120) return prev;
-      const tier = Math.max(1, prev.highestAtlasTier);
-      const ws = generateWaystone(tier, 'normal');
+      if (!prev.campaignCompleted || prev.gold < 80) return prev;
+      const ws = generateMapItemForDef(ATLAS_MAPS[0], 'normal');
       arpgAudio.playForge(false);
-      return { ...prev, gold: prev.gold - 120, waystones: [ws, ...prev.waystones] };
+      return { ...prev, gold: prev.gold - 80, waystones: [ws, ...prev.waystones] };
     });
   }, []);
 
@@ -748,32 +1439,48 @@ export default function App() {
   }, []);
 
   const handleLaunchPinnacle = useCallback(() => {
-    setState((prev) => {
-      if (
-        prev.crests.crest_ember <= 0 ||
-        prev.crests.crest_rime <= 0 ||
-        prev.crests.crest_tempest <= 0 ||
-        prev.crests.crest_void <= 0
-      ) {
-        return prev;
-      }
-      arpgAudio.playLevelUp();
-      return {
-        ...prev,
-        crests: {
-          crest_ember: prev.crests.crest_ember - 1,
-          crest_rime: prev.crests.crest_rime - 1,
-          crest_tempest: prev.crests.crest_tempest - 1,
-          crest_void: prev.crests.crest_void - 1,
-        },
-        activeRun: buildPinnacleRun(),
-      };
-    });
+    const activeCoop = coopRoomRef.current;
+    if (activeCoop && activeCoop.hostClientId !== localClientIdRef.current) {
+      setCoopError('Only the Party Leader can open Pinnacle encounters in Online Co-op.');
+      setActiveDrawer('coop');
+      return;
+    }
+    const cur = stateRef.current;
+    if (
+      cur.crests.crest_ember <= 0 ||
+      cur.crests.crest_rime <= 0 ||
+      cur.crests.crest_tempest <= 0 ||
+      cur.crests.crest_void <= 0
+    ) {
+      return;
+    }
+    const pinRun = buildPinnacleRun();
+    arpgAudio.playLevelUp();
+    setState((prev) => ({
+      ...prev,
+      crests: {
+        crest_ember: prev.crests.crest_ember - 1,
+        crest_rime: prev.crests.crest_rime - 1,
+        crest_tempest: prev.crests.crest_tempest - 1,
+        crest_void: prev.crests.crest_void - 1,
+      },
+      activeRun: activeCoop ? prev.activeRun : pinRun,
+    }));
+    if (activeCoop) {
+      coopClientRef.current?.changeZone(pinRun);
+    }
     setActiveDrawer(null);
   }, []);
 
   if (!state.started) {
-    return <OriginSelect onBeginExile={handleBeginExile} />;
+    const saved = loadSavedState();
+    return (
+      <OriginSelect
+        savedExile={saved}
+        onContinueSaved={saved ? handleContinueSaved : undefined}
+        onBeginExile={handleBeginExile}
+      />
+    );
   }
 
   const originMeta = ORIGINS[state.origin];
@@ -783,12 +1490,13 @@ export default function App() {
     passives: 'Shared Passive Web & Abyssal Jewels [P]',
     gear: 'Equipment, Loot Stash & Divinity Slates [I]',
     forge: 'Reliquary Forge & Eternity Sanctum [C]',
-    atlas: 'Campaign Acts & Atlas Map Device [M]',
+    atlas: 'Campaign World Map (Acts 1–4) & Atlas Map Device [M]',
+    coop: 'Online Co-op Party, Live Lobby & Cloud Saves [O]',
   };
 
   return (
     <div className="relative w-screen h-screen bg-[#0B0A0D] text-[#EDE7DA] overflow-hidden">
-      {/* 100% FULL-SCREEN LIVE PATH OF EXILE GAME WORLD & HUD */}
+      {/* 100% FULL-SCREEN ISOMETRIC 3D PATH OF EXILE GAME WORLD & HUD */}
       <ArenaCanvas
         build={build}
         activeRun={state.activeRun}
@@ -803,29 +1511,34 @@ export default function App() {
         paused={state.paused}
         speedMultiplier={state.speedMultiplier}
         muted={state.muted}
+        movementMode={state.movementMode}
         activeDrawer={activeDrawer}
+        escapeMenuOpen={escapeMenuOpen}
         availableSkillPoints={availableSkillPointsTotal}
         availablePassivePoints={availablePassivePoints}
         onToggleDrawer={handleToggleDrawer}
-        onCloseDrawer={handleCloseDrawer}
+        onEscapeKey={handleEscapeKey}
+        onOpenEscapeMenu={handleOpenEscapeMenu}
         onTogglePause={() => setState((p) => ({ ...p, paused: !p.paused }))}
         onToggleSpeed={() => setState((p) => ({ ...p, speedMultiplier: p.speedMultiplier === 1 ? 2 : 1 }))}
         onToggleMute={() => setState((p) => ({ ...p, muted: !p.muted }))}
-        onOpenSaveModal={() => {
-          persistState(state);
-          setSaveNotice('');
-          setSaveModalOpen(true);
-        }}
         onEngineReady={(eng) => {
           engineRef.current = eng;
+          if (coopRoomRef.current) {
+            attachCoopBridgeToEngine();
+          }
         }}
         combatEvents={combatEvents}
+        coopRoom={coopRoom}
+        localClientId={localClientId}
+        chatMessages={chatMessages}
+        onSendChat={handleSendChat}
       />
 
       {/* POEXILE-STYLE GOTHIC OVERLAY PANELS (Press P / K / I / C / M or click HUD dock) */}
-      {activeDrawer && (
+      {activeDrawer && !escapeMenuOpen && (
         <div
-          className={`fixed z-30 top-3 bottom-[112px] bg-[#110F17]/96 border border-[#3B334D] rounded-lg shadow-2xl flex flex-col overflow-hidden backdrop-blur-sm ${
+          className={`fixed z-30 top-3 bottom-[112px] bg-[#110F17]/96 border border-[#3B334D] rounded-lg shadow-2xl flex flex-col overflow-hidden ${
             activeDrawer === 'passives'
               ? 'left-4 right-4'
               : 'right-4 w-[min(780px,92vw)]'
@@ -905,10 +1618,179 @@ export default function App() {
                 onEnterCampaignZone={handleEnterCampaignZone}
                 onRollWaystone={handleRollWaystone}
                 onOpenWaystonePortal={handleOpenWaystonePortal}
-                onCraftStarterWaystone={handleCraftStarterWaystone}
+                onBuyStarterMap={handleBuyStarterMap}
                 onAllocateAtlasNode={handleAllocateAtlasNode}
                 onLaunchPinnacle={handleLaunchPinnacle}
               />
+            )}
+
+            {activeDrawer === 'coop' && (
+              <CoopPanel
+                state={state}
+                user={user}
+                cloudStatus={cloudStatus}
+                coopConnection={coopConnection}
+                coopRoom={coopRoom}
+                localClientId={localClientId}
+                coopError={coopError}
+                chatMessages={chatMessages}
+                publicParties={publicParties}
+                loadingParties={loadingParties}
+                initialJoinCode={prefillJoinCode}
+                onSignInGoogle={handleSignInGoogle}
+                onSignOut={handleSignOut}
+                onSaveCloud={handleSaveCloud}
+                onLoadCloud={handleLoadCloud}
+                onCreateParty={handleCreateParty}
+                onJoinParty={handleJoinParty}
+                onLeaveParty={handleLeaveParty}
+                onRefreshParties={handleRefreshParties}
+                onSendChat={handleSendChat}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ESCAPE PAUSE MENU: Resume, Settings (WASD / Mouse Toggle), Close Game */}
+      {escapeMenuOpen && !saveModalOpen && (
+        <div className="fixed inset-0 z-40 bg-black/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#13101B] border border-[#443957] rounded-lg shadow-2xl overflow-hidden">
+            {escapeView === 'main' ? (
+              <div className="p-6 space-y-5">
+                <div className="text-center border-b border-[#2A2438] pb-4">
+                  <div className="text-[11px] font-mono text-[#D4A853] tracking-wider">GAME PAUSED</div>
+                  <h2 className="font-display text-2xl font-bold text-[#F5E6C8] mt-1">Ashen Reliquary</h2>
+                  <p className="text-xs text-[#9E9589] mt-1">
+                    {originMeta.name} · Level {state.level} · {state.activeRun.name}
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    onClick={() => setEscapeMenuOpen(false)}
+                    className="w-full py-3 px-4 rounded-md bg-[#D4A853] text-[#110F15] hover:bg-[#E4BA66] font-semibold text-sm transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Play className="w-4 h-4" />
+                    <span>Resume</span>
+                  </button>
+
+                  <button
+                    onClick={() => setEscapeView('settings')}
+                    className="w-full py-3 px-4 rounded-md bg-[#1D1829] border border-[#3B324E] text-[#F5E6C8] hover:border-[#D4A853] font-medium text-sm transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Settings className="w-4 h-4 text-[#D4A853]" />
+                    <span>Settings</span>
+                  </button>
+
+                  <button
+                    onClick={handleCloseGame}
+                    className="w-full py-3 px-4 rounded-md bg-[#231419] border border-[#7F1D1D] text-[#FCA5A5] hover:bg-[#341A22] font-medium text-sm transition-colors flex items-center justify-center gap-2"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Close Game</span>
+                  </button>
+                </div>
+
+                <div className="text-center text-[11px] font-mono text-[#8E859A] pt-1">
+                  Press Esc to Resume
+                </div>
+              </div>
+            ) : (
+              <div className="p-6 space-y-5">
+                <div className="flex items-center justify-between border-b border-[#2A2438] pb-3.5">
+                  <button
+                    onClick={() => setEscapeView('main')}
+                    className="px-2.5 py-1 text-xs rounded bg-[#1D1829] border border-[#3B324E] text-[#EDE7DA] hover:border-[#D4A853] flex items-center gap-1"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back</span>
+                  </button>
+                  <h2 className="font-display text-lg font-bold text-[#F5E6C8]">Settings</h2>
+                  <div className="w-14" />
+                </div>
+
+                {/* Movement Control Mode: WASD vs Mouse */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-semibold text-[#F5E6C8]">Movement Controls</div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      onClick={() => handleSetMovementMode('wasd')}
+                      className={`p-3 rounded-md border text-left transition-colors space-y-1.5 ${
+                        state.movementMode === 'wasd'
+                          ? 'bg-[#211B2E] border-[#D4A853] ring-1 ring-[#D4A853]/40'
+                          : 'bg-[#171320] border-[#2E273D] hover:border-[#4D4263]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F5E6C8]">
+                        <Keyboard className="w-4 h-4 text-[#D4A853]" />
+                        <span>WASD Movement</span>
+                      </div>
+                      <p className="text-[11px] text-[#9E9589] leading-snug">
+                        Move with WASD. Left-click attacks at cursor and only walks to loot or interactables.
+                      </p>
+                    </button>
+
+                    <button
+                      onClick={() => handleSetMovementMode('mouse')}
+                      className={`p-3 rounded-md border text-left transition-colors space-y-1.5 ${
+                        state.movementMode === 'mouse'
+                          ? 'bg-[#211B2E] border-[#D4A853] ring-1 ring-[#D4A853]/40'
+                          : 'bg-[#171320] border-[#2E273D] hover:border-[#4D4263]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F5E6C8]">
+                        <MousePointer2 className="w-4 h-4 text-[#D4A853]" />
+                        <span>Mouse Movement</span>
+                      </div>
+                      <p className="text-[11px] text-[#9E9589] leading-snug">
+                        Classic ARPG click-to-move on ground. Click enemy, Shift+LMB, or Q to attack.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Audio & Save Backup Row */}
+                <div className="space-y-2.5 pt-3 border-t border-[#2A2438]">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-medium text-[#EDE7DA]">Combat Audio</div>
+                      <div className="text-[11px] text-[#8E859A]">Synthesized hits, chains, loot beams & forge</div>
+                    </div>
+                    <button
+                      onClick={() => setState((p) => ({ ...p, muted: !p.muted }))}
+                      className="px-3 py-1.5 text-xs rounded bg-[#1D1829] border border-[#3B324E] text-[#EDE7DA] hover:border-[#D4A853] flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      {state.muted ? <VolumeX className="w-3.5 h-3.5 text-[#8E859A]" /> : <Volume2 className="w-3.5 h-3.5 text-[#D4A853]" />}
+                      <span>{state.muted ? 'Muted' : 'Enabled'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2">
+                    <div>
+                      <div className="text-xs font-medium text-[#EDE7DA]">Reliquary Save Backup</div>
+                      <div className="text-[11px] text-[#8E859A]">Export or import your local exile JSON</div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        persistState(state);
+                        setSaveNotice('');
+                        setSaveModalOpen(true);
+                      }}
+                      className="px-3 py-1.5 text-xs rounded bg-[#1D1829] border border-[#3B324E] text-[#D4A853] hover:border-[#D4A853] whitespace-nowrap"
+                    >
+                      Manage Save
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setEscapeMenuOpen(false)}
+                  className="w-full py-2.5 px-4 rounded-md bg-[#D4A853] text-[#110F15] hover:bg-[#E4BA66] font-semibold text-sm transition-colors"
+                >
+                  Apply & Resume
+                </button>
+              </div>
             )}
           </div>
         </div>
