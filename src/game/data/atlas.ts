@@ -1,5 +1,6 @@
 import {
   ActiveRunTarget,
+  ActTownDef,
   AtlasMapDef,
   AtlasPassiveDef,
   BossVariantId,
@@ -110,6 +111,136 @@ export const CAMPAIGN_ACTS: ActMeta[] = [
   { act: 3, title: 'Act 3: The Crucible Foundry', subtitle: 'Traverse molten slag channels to topple the Forge-Titan.', levelRange: 'Lv 23–32' },
   { act: 4, title: 'Act 4: Sanctum of Eclipse', subtitle: 'Ascend the fractured spire and slay the Herald to unlock the Atlas of Worlds.', levelRange: 'Lv 34–44' },
 ];
+
+// 4 Path of Exile-Style Act Sanctuary Towns (Safe hubs with Waypoint, Stash, Vendors, Forge, Noticeboard, & Return Portal)
+export const CAMPAIGN_TOWNS: ActTownDef[] = [
+  {
+    id: 'act1_town',
+    act: 1,
+    name: 'Ashen Watch',
+    subtitle: 'Act 1 Sanctuary Encampment · Refills Life, Ward & Flasks',
+    biome: 'cathedral',
+    gearVendorName: 'Tarkel, Ash-Smith',
+    gearVendorTitle: 'Arms & Armour Vendor',
+    gemVendorName: 'Sister Maren',
+    gemVendorTitle: 'Orbs & Reliquary Scribe',
+    areaLevel: 1,
+    accentColor: '#D4A853',
+    greeting: 'Welcome back to Ashen Watch, Exile. Rest by the braziers and ready your blade.',
+  },
+  {
+    id: 'act2_town',
+    act: 2,
+    name: 'Barrow Encampment',
+    subtitle: 'Act 2 Frost-Ward Refuge · Refills Life, Ward & Flasks',
+    biome: 'ossuary',
+    gearVendorName: 'Garrick, Crypt-Warder',
+    gearVendorTitle: 'Arms & Armour Vendor',
+    gemVendorName: 'Lirael, Ossuary Seer',
+    gemVendorTitle: 'Orbs & Jewels Merchant',
+    areaLevel: 12,
+    accentColor: '#38BDF8',
+    greeting: 'The catacomb chill bites deep—stock up on flasks and frost-tempered steel here.',
+  },
+  {
+    id: 'act3_town',
+    act: 3,
+    name: 'Crucible Outpost',
+    subtitle: 'Act 3 Iron Foundry Bastion · Refills Life, Ward & Flasks',
+    biome: 'foundry',
+    gearVendorName: 'Hargan, Slag-Forger',
+    gearVendorTitle: 'Master Armorer',
+    gemVendorName: 'Vexia, Ember Alchemist',
+    gemVendorTitle: 'Orbs & Glyphs Vendor',
+    areaLevel: 23,
+    accentColor: '#F97316',
+    greeting: 'Keep your iron hot and your stash sorted, Exile. Ignis awaits in the furnace core.',
+  },
+  {
+    id: 'act4_town',
+    act: 4,
+    name: 'Highspire Haven',
+    subtitle: 'Act 4 Astral Citadel & Map Hub · Refills Life, Ward & Flasks',
+    biome: 'sanctum',
+    gearVendorName: 'Oren, Eclipse Artificer',
+    gearVendorTitle: 'Reliquary Outfitter',
+    gemVendorName: 'Aurelia, Cartographer',
+    gemVendorTitle: 'Maps, Orbs & Relics',
+    areaLevel: 34,
+    accentColor: '#C084FC',
+    greeting: 'From Highspire Haven the entire Atlas lies open—visit the Map Device when ready.',
+  },
+];
+
+export function getTownForAct(act: 1 | 2 | 3 | 4): ActTownDef {
+  return CAMPAIGN_TOWNS.find((t) => t.act === act) || CAMPAIGN_TOWNS[0];
+}
+
+export function buildTownRun(act: 1 | 2 | 3 | 4, returnTarget?: ActiveRunTarget | null): ActiveRunTarget {
+  const town = getTownForAct(act);
+  return {
+    mode: 'campaign',
+    isTown: true,
+    isHideout: false,
+    townAct: town.act,
+    zoneId: town.id,
+    nextZoneId: returnTarget?.zoneId,
+    nextZoneLabel: returnTarget ? returnTarget.name : undefined,
+    areaLevel: town.areaLevel,
+    name: `Act ${town.act} Town: ${town.name}`,
+    biome: town.biome,
+    bossName: '',
+    killsToBoss: 1,
+    iiq: 0,
+    iir: 0,
+    packSize: 0,
+    monsterLifeMult: 1,
+    monsterDamageMult: 1,
+    monsterSpeedMult: 1,
+    extraMonsterProj: 0,
+    twinBoss: false,
+  };
+}
+
+export const EXILE_HIDEOUT: ActTownDef = {
+  id: 'hideout_ashen',
+  act: 4,
+  name: 'Ashen Hideout',
+  subtitle: 'Personal Mapping Sanctuary · Map Device, Stash, Forge & Vendors',
+  biome: 'sanctum',
+  gearVendorName: 'Oren, Hideout Quartermaster',
+  gearVendorTitle: 'Arms & Armour Vendor',
+  gemVendorName: 'Aurelia, Atlas Cartographer',
+  gemVendorTitle: 'Maps, Orbs & Relics',
+  areaLevel: 68,
+  accentColor: '#D4A853',
+  greeting: 'Welcome home, Exile. Your Map Device, Stash, and Reliquary Forge stand ready.',
+};
+
+export function buildHideoutRun(returnTarget?: ActiveRunTarget | null): ActiveRunTarget {
+  return {
+    mode: 'campaign',
+    isTown: true,
+    isHideout: true,
+    townAct: 4,
+    zoneId: EXILE_HIDEOUT.id,
+    nextZoneId: returnTarget?.zoneId,
+    nextZoneLabel: returnTarget ? returnTarget.name : undefined,
+    areaLevel: EXILE_HIDEOUT.areaLevel,
+    name: `Hideout: ${EXILE_HIDEOUT.name}`,
+    biome: EXILE_HIDEOUT.biome,
+    bossName: '',
+    killsToBoss: 1,
+    iiq: 0,
+    iir: 0,
+    packSize: 0,
+    monsterLifeMult: 1,
+    monsterDamageMult: 1,
+    monsterSpeedMult: 1,
+    extraMonsterProj: 0,
+    twinBoss: false,
+  };
+}
 
 // 4 Acts × 5 Zones = 20 Campaign Zones (Path of Exile structure)
 export const CAMPAIGN_ZONES: CampaignZoneDef[] = [

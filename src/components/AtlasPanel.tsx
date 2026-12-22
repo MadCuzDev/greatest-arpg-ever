@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Compass, Flame, Lock, Map as MapIcon, Skull, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Compass, Flame, Home, Lock, Map as MapIcon, Skull, Sparkles } from 'lucide-react';
 import {
   ACT_BOSS_META,
   ATLAS_MAPS,
@@ -8,13 +8,18 @@ import {
   CAMPAIGN_ZONES,
   CREST_META,
   doesMapMeetBonusObjective,
+  EXILE_HIDEOUT,
+  getTownForAct,
   sumAtlasEffects,
 } from '../game/data/atlas';
 import { AtlasMapDef, CrestId, GameState, WaystoneItem } from '../game/types';
 
 interface AtlasPanelProps {
   state: GameState;
+  initialTab?: 'campaign' | 'atlas';
   onEnterCampaignZone: (zoneIndex: number) => void;
+  onEnterTown: (act: 1 | 2 | 3 | 4) => void;
+  onEnterHideout: () => void;
   onRollWaystone: (wsId: string, orb: 'transmute' | 'alchemy' | 'chaos' | 'corruption') => void;
   onOpenWaystonePortal: (wsId: string) => void;
   onBuyStarterMap: () => void;
@@ -24,7 +29,10 @@ interface AtlasPanelProps {
 
 export const AtlasPanel: React.FC<AtlasPanelProps> = ({
   state,
+  initialTab,
   onEnterCampaignZone,
+  onEnterTown,
+  onEnterHideout,
   onRollWaystone,
   onOpenWaystonePortal,
   onBuyStarterMap,
@@ -32,12 +40,24 @@ export const AtlasPanel: React.FC<AtlasPanelProps> = ({
   onLaunchPinnacle,
 }) => {
   const currentCampaignIdx = CAMPAIGN_ZONES.findIndex((z) => z.id === state.activeRun.zoneId);
-  const initialAct = (currentCampaignIdx >= 0 ? CAMPAIGN_ZONES[currentCampaignIdx].act : Math.min(4, Math.floor(state.unlockedCampaignIndex / 5) + 1)) as 1 | 2 | 3 | 4;
+  const initialAct = (
+    state.activeRun.isTown && state.activeRun.townAct
+      ? state.activeRun.townAct
+      : currentCampaignIdx >= 0
+      ? CAMPAIGN_ZONES[currentCampaignIdx].act
+      : Math.min(4, Math.floor(state.unlockedCampaignIndex / 5) + 1)
+  ) as 1 | 2 | 3 | 4;
 
-  const [tab, setTab] = useState<'campaign' | 'atlas'>(state.campaignCompleted ? 'atlas' : 'campaign');
+  const [tab, setTab] = useState<'campaign' | 'atlas'>(
+    initialTab ?? (state.campaignCompleted ? 'atlas' : 'campaign')
+  );
   const [selectedAct, setSelectedAct] = useState<1 | 2 | 3 | 4>(initialAct);
   const [selectedWsId, setSelectedWsId] = useState<string>(state.waystones[0]?.id || '');
   const [inspectedMapId, setInspectedMapId] = useState<string>(ATLAS_MAPS[0].id);
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
 
   const activeWs: WaystoneItem | null =
     state.waystones.find((w) => w.id === selectedWsId) || state.waystones[0] || null;
@@ -154,7 +174,7 @@ export const AtlasPanel: React.FC<AtlasPanelProps> = ({
             })}
           </div>
 
-          {/* Active Act Banner + 5 Interconnected Zone Waypoints */}
+          {/* Active Act Banner + Town Sanctuary + 5 Interconnected Zone Waypoints */}
           <div className="bg-[#15131B] border border-[#2C263B] rounded-lg p-4 space-y-4">
             <div className="flex items-start justify-between gap-3 flex-wrap border-b border-[#252031] pb-3">
               <div>
@@ -163,6 +183,59 @@ export const AtlasPanel: React.FC<AtlasPanelProps> = ({
               </div>
               <span className="text-xs font-mono text-[#D4A853]">{actMeta.levelRange}</span>
             </div>
+
+            {/* Act Town Hub Card */}
+            {(() => {
+              const town = getTownForAct(selectedAct);
+              const townUnlocked = state.unlockedCampaignIndex >= (selectedAct - 1) * 5;
+              const inThisTown =
+                Boolean(state.activeRun.isTown) &&
+                !state.activeRun.isHideout &&
+                state.activeRun.zoneId === town.id;
+              return (
+                <div
+                  className={`rounded-md border p-3.5 flex items-center justify-between gap-4 transition-colors ${
+                    inThisTown
+                      ? 'bg-[#261E30] border-[#D4A853]'
+                      : townUnlocked
+                      ? 'bg-[#1A1622] border-[#6B5432]'
+                      : 'bg-[#110F16] border-[#211C2B] opacity-50'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-md border border-[#D4A853]/80 bg-[#241C12] flex items-center justify-center shrink-0">
+                      <Home className="w-4 h-4 text-[#D4A853]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-display text-sm font-bold text-[#FDE68A]">{town.name}</span>
+                        <span className="text-[10px] font-mono text-[#D4A853]">
+                          ACT {selectedAct} TOWN · SAFE SANCTUARY
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#A8A095] mt-0.5">{town.subtitle}</p>
+                      <div className="text-[11px] font-mono text-[#B7AFA2] mt-1">
+                        Reliquary Stash · {town.gearVendorName} (Armorer) · {town.gemVendorName} (Arcanist) · Forge · Noticeboard
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    disabled={!townUnlocked}
+                    onClick={() => onEnterTown(selectedAct)}
+                    className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 whitespace-nowrap transition-colors ${
+                      inThisTown
+                        ? 'bg-[#2E263D] border border-[#D4A853] text-[#D4A853]'
+                        : townUnlocked
+                        ? 'bg-[#D4A853] text-[#110F15] hover:bg-[#E4BA66]'
+                        : 'bg-[#16131D] border border-[#262033] text-[#6E667A] cursor-not-allowed'
+                    }`}
+                  >
+                    {inThisTown ? 'In Town' : townUnlocked ? 'Travel to Town' : 'Locked'}
+                  </button>
+                </div>
+              );
+            })()}
 
             {/* Connected 5-Zone Progression Chain */}
             <div className="space-y-2.5">
@@ -263,8 +336,49 @@ export const AtlasPanel: React.FC<AtlasPanelProps> = ({
       {/* TAB 2: PATH OF EXILE ATLAS OF WORLDS & 6-PORTAL MAP DEVICE */}
       {tab === 'atlas' && (
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* Personal Exile Hideout Sanctuary Card (Where You Access Stash & Map Device) */}
+          {(() => {
+            const inHideout = Boolean(state.activeRun.isHideout);
+            return (
+              <div
+                className={`rounded-lg border p-3.5 flex items-center justify-between gap-4 flex-wrap ${
+                  inHideout
+                    ? 'bg-[#231D2F] border-[#D4A853]'
+                    : 'bg-[#161320] border-[#5D4930]'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-md border border-[#D4A853]/80 bg-[#231B12] flex items-center justify-center shrink-0">
+                    <Home className="w-5 h-5 text-[#D4A853]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-display text-sm font-bold text-[#FDE68A]">{EXILE_HIDEOUT.name}</span>
+                      <span className="text-[10px] font-mono text-[#38BDF8]">
+                        PERSONAL HIDEOUT · MAP DEVICE &amp; STASH
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#A8A095] mt-0.5">
+                      Your private mapping sanctuary with central 3D Map Device, 4-Tab Reliquary Stash, Kirac &amp; Helena Vendors, and Reliquary Forge.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={onEnterHideout}
+                  className={`px-3.5 py-2 rounded text-xs font-semibold shrink-0 whitespace-nowrap transition-colors ${
+                    inHideout
+                      ? 'bg-[#2E263D] border border-[#D4A853] text-[#D4A853]'
+                      : 'bg-[#D4A853] text-[#110F15] hover:bg-[#E4BA66]'
+                  }`}
+                >
+                  {inHideout ? 'In Hideout' : 'Travel to Hideout'}
+                </button>
+              </div>
+            );
+          })()}
+
           {!state.campaignCompleted ? (
-            <div className="bg-[#15131B] border border-[#3B2A35] rounded-lg p-8 text-center space-y-4 max-w-xl mx-auto my-8">
+            <div className="bg-[#15131B] border border-[#3B2A35] rounded-lg p-8 text-center space-y-4 max-w-xl mx-auto my-4">
               <div className="w-12 h-12 rounded-full bg-[#24161D] border border-[#C82828]/70 mx-auto flex items-center justify-center">
                 <Lock className="w-6 h-6 text-[#F87171]" />
               </div>

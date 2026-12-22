@@ -26,7 +26,10 @@ export const ForgeSanctumPanel: React.FC<ForgeSanctumPanelProps> = ({
   const [selectedDonorId, setSelectedDonorId] = useState<string>('');
 
   const allItems = useMemo(() => {
-    const equippedList = EQUIP_SLOTS.map((s) => state.equipment[s.slot]).filter(Boolean) as GearItem[];
+    const equippedList = [
+      ...EQUIP_SLOTS.map((s) => state.equipment[s.slot]),
+      state.equipment.ring2,
+    ].filter(Boolean) as GearItem[];
     return [...equippedList, ...state.inventory];
   }, [state.equipment, state.inventory]);
 

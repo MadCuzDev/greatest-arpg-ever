@@ -337,9 +337,9 @@ function buildPassiveWeb(): PassiveNodeDef[] {
     kind: 'keystone',
     x: 475,
     y: 300,
-    stats: { projectileReturn: 1, novaRingCast: 1, moreDamage: 24 },
-    description: 'Projectiles fire in a 360-degree ring and return back to you; 24% More Damage.',
-    downside: 'Fires radially instead of focused cone.',
+    stats: { projectileReturn: 1, randomProjectileDirections: 1, moreDamage: 24 },
+    description: 'Projectiles fire in random directions across 360 degrees and return back to you; 24% More Damage.',
+    downside: 'Projectiles fire in random 360-degree directions instead of aimed cone.',
   });
   link('cl_vol_not', 'ks_returning_blades');
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ActiveRunTarget, BossVariantId, OriginId } from '../types';
+import { ActiveRunTarget, BossVariantId, OriginId, TownStationKind } from '../types';
 
 export interface Biome3DTheme {
   fogColor: number;
@@ -1312,22 +1312,27 @@ export function createMonsterModel(
 }
 
 export function createInteractableModel(
-  kind: 'chest' | 'shrine_frenzy' | 'shrine_greed' | 'shrine_restoration',
+  kind: 'chest' | 'shrine_frenzy' | 'shrine_greed' | 'shrine_restoration' | TownStationKind,
   shadowMat: THREE.MeshBasicMaterial
 ): InteractableRig {
   const root = new THREE.Group();
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), shadowMat);
+  const shadowSize = kind === 'town_map_device' || kind === 'town_waypoint' ? 3.2 : 2.2;
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(shadowSize, shadowSize), shadowMat);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.025;
   root.add(shadow);
 
   const colorHex =
-    kind === 'chest'
+    kind === 'chest' || kind === 'town_stash'
       ? 0xd4a853
-      : kind === 'shrine_frenzy'
+      : kind === 'shrine_frenzy' || kind === 'town_forge'
       ? 0xf97316
-      : kind === 'shrine_greed'
+      : kind === 'shrine_greed' || kind === 'town_vendor_gear'
       ? 0xfbbf24
+      : kind === 'town_waypoint' || kind === 'town_noticeboard'
+      ? 0x38bdf8
+      : kind === 'town_vendor_gems' || kind === 'town_map_device'
+      ? 0xc084fc
       : 0x34d399;
 
   const glowMat = new THREE.MeshStandardMaterial({
@@ -1344,12 +1349,20 @@ export function createInteractableModel(
     roughness: 0.65,
   });
 
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a853,
+    metalness: 0.88,
+    roughness: 0.22,
+  });
+
+  const ringInner = kind === 'town_map_device' ? 1.25 : kind === 'town_waypoint' ? 1.05 : 0.75;
+  const ringOuter = ringInner + 0.16;
   const ringMesh = new THREE.Mesh(
-    new THREE.RingGeometry(0.75, 0.9, 24),
+    new THREE.RingGeometry(ringInner, ringOuter, 28),
     new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.6,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
@@ -1360,24 +1373,166 @@ export function createInteractableModel(
 
   let lidOrCrystal: THREE.Object3D;
 
-  if (kind === 'chest') {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.56, 0.72), darkMat);
-    base.position.y = 0.28;
+  if (kind === 'chest' || kind === 'town_stash') {
+    const isStash = kind === 'town_stash';
+    const w = isStash ? 1.55 : 1.1;
+    const h = isStash ? 0.74 : 0.56;
+    const d = isStash ? 0.94 : 0.72;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), darkMat);
+    base.position.y = h / 2;
     base.castShadow = true;
     root.add(base);
 
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.1, 0.76), glowMat);
-    trim.position.y = 0.52;
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.12, d + 0.06), glowMat);
+    trim.position.y = h - 0.06;
     root.add(trim);
 
+    if (isStash) {
+      for (const sx of [-0.45, 0.45]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.14, h + 0.04, d + 0.08), goldMat);
+        band.position.set(sx, h / 2, 0);
+        root.add(band);
+      }
+      const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), glowMat);
+      clasp.position.set(0, h * 0.75, d / 2 + 0.06);
+      root.add(clasp);
+    }
+
     const lidPivot = new THREE.Group();
-    lidPivot.position.set(0, 0.56, -0.36);
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.24, 0.74), glowMat);
-    lid.position.set(0, 0.12, 0.36);
+    lidPivot.position.set(0, h, -d / 2);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.26, d + 0.02), glowMat);
+    lid.position.set(0, 0.13, d / 2);
     lid.castShadow = true;
     lidPivot.add(lid);
     root.add(lidPivot);
     lidOrCrystal = lidPivot;
+  } else if (kind === 'town_waypoint') {
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.28, 0.28, 8), darkMat);
+    plinth.position.y = 0.14;
+    plinth.receiveShadow = true;
+    root.add(plinth);
+
+    const runeRing = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.06, 8, 24), goldMat);
+    runeRing.rotation.x = Math.PI / 2;
+    runeRing.position.y = 0.3;
+    root.add(runeRing);
+
+    const spinner = new THREE.Group();
+    spinner.position.y = 1.45;
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), glowMat);
+    spinner.add(core);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.05, 6, 18), glowMat);
+    halo.rotation.x = Math.PI / 3;
+    spinner.add(halo);
+    root.add(spinner);
+    lidOrCrystal = spinner;
+  } else if (kind === 'town_map_device') {
+    const dais = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.55, 0.34, 6), darkMat);
+    dais.position.y = 0.17;
+    dais.receiveShadow = true;
+    root.add(dais);
+
+    const brassRim = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.08, 8, 24), goldMat);
+    brassRim.rotation.x = Math.PI / 2;
+    brassRim.position.y = 0.36;
+    root.add(brassRim);
+
+    // 6 miniature portal pillars around the Map Device
+    for (let i = 0; i < 6; i++) {
+      const ang = (Math.PI * 2 * i) / 6;
+      const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.95, 6), goldMat);
+      pil.position.set(Math.cos(ang) * 1.15, 0.72, Math.sin(ang) * 1.15);
+      root.add(pil);
+    }
+
+    const astrolabe = new THREE.Group();
+    astrolabe.position.y = 1.55;
+    const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.06, 8, 24), goldMat);
+    const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.05, 8, 20), glowMat);
+    ringB.rotation.x = Math.PI / 2;
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 1), glowMat);
+    astrolabe.add(ringA, ringB, orb);
+    root.add(astrolabe);
+    lidOrCrystal = astrolabe;
+  } else if (kind === 'town_vendor_gear' || kind === 'town_vendor_gems') {
+    const isArcanist = kind === 'town_vendor_gems';
+    const npcGroup = new THREE.Group();
+    const robeMat = new THREE.MeshStandardMaterial({
+      color: isArcanist ? 0x3b1f5e : 0x5c241b,
+      metalness: 0.18,
+      roughness: 0.78,
+    });
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.15, 8), robeMat);
+    torso.position.y = 0.68;
+    torso.castShadow = true;
+    npcGroup.add(torso);
+
+    const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.24, 0.42), isArcanist ? darkMat : goldMat);
+    shoulders.position.y = 1.24;
+    npcGroup.add(shoulders);
+
+    const head = new THREE.Mesh(
+      isArcanist ? new THREE.ConeGeometry(0.28, 0.56, 7) : new THREE.DodecahedronGeometry(0.24, 1),
+      isArcanist ? robeMat : darkMat
+    );
+    head.position.y = 1.56;
+    npcGroup.add(head);
+
+    const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), glowMat);
+    lantern.position.set(0.52, 1.5, 0.24);
+    npcGroup.add(lantern);
+
+    // Merchant stall / display table beside NPC
+    const stall = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.52), darkMat);
+    stall.position.set(-0.78, 0.31, 0.18);
+    stall.castShadow = true;
+    root.add(stall);
+
+    const ware = new THREE.Mesh(
+      isArcanist ? new THREE.OctahedronGeometry(0.24, 0) : new THREE.BoxGeometry(0.68, 0.12, 0.18),
+      glowMat
+    );
+    ware.position.set(-0.78, 0.78, 0.18);
+    root.add(ware);
+
+    root.add(npcGroup);
+    lidOrCrystal = npcGroup;
+  } else if (kind === 'town_forge') {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.62, 0.68), darkMat);
+    base.position.y = 0.31;
+    base.castShadow = true;
+    root.add(base);
+
+    const anvilTop = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.24, 0.56), goldMat);
+    anvilTop.position.y = 0.74;
+    anvilTop.castShadow = true;
+    root.add(anvilTop);
+
+    const ember = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), glowMat);
+    ember.position.y = 1.45;
+    root.add(ember);
+    lidOrCrystal = ember;
+  } else if (kind === 'town_noticeboard') {
+    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.9, 6), darkMat);
+    postL.position.set(-0.62, 0.95, 0);
+    const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.9, 6), darkMat);
+    postR.position.set(0.62, 0.95, 0);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(1.38, 1.05, 0.14), darkMat);
+    board.position.set(0, 1.28, 0);
+    board.castShadow = true;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.44, 1.12, 0.1), goldMat);
+    frame.position.set(0, 1.28, -0.04);
+    const parchment = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.96, 0.72),
+      new THREE.MeshBasicMaterial({ color: 0xeadbc0, side: THREE.DoubleSide })
+    );
+    parchment.position.set(0, 1.28, 0.085);
+    root.add(postL, postR, frame, board, parchment);
+
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), glowMat);
+    beacon.position.y = 2.08;
+    root.add(beacon);
+    lidOrCrystal = beacon;
   } else {
     const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 0.85, 6), darkMat);
     pedestal.position.y = 0.425;

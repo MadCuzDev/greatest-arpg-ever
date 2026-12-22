@@ -16,6 +16,9 @@ import {
   Flame,
   Snowflake,
   Hammer,
+  Archive,
+  Home,
+  RotateCcw,
 } from 'lucide-react';
 import { ActiveRunTarget, BuildSnapshot, CombatHudSnapshot, DropLogEntry, MovementMode } from '../game/types';
 import { CoopChatMessage, CoopRoomSnapshot } from '../game/coopTypes';
@@ -58,6 +61,10 @@ interface ArenaCanvasProps {
   localClientId: string | null;
   chatMessages: CoopChatMessage[];
   onSendChat: (text: string) => void;
+  onTownPortal: () => void;
+  onReturnFromTown: () => void;
+  canReturnFromTown: boolean;
+  onOpenStash: () => void;
 }
 
 export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
@@ -91,6 +98,10 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   localClientId,
   chatMessages,
   onSendChat,
+  onTownPortal,
+  onReturnFromTown,
+  canReturnFromTown,
+  onOpenStash,
 }) => {
   const webglMountRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -103,6 +114,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   escapeRef.current = escapeMenuOpen;
   const onEscapeRef = useRef(onEscapeKey);
   onEscapeRef.current = onEscapeKey;
+  const onTownPortalRef = useRef(onTownPortal);
+  onTownPortalRef.current = onTownPortal;
 
   const [hoverInteractive, setHoverInteractive] = useState(false);
   const [quickChat, setQuickChat] = useState('');
@@ -246,6 +259,11 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         onToggleDrawer('coop');
         return;
       }
+      if (e.code === 'KeyT') {
+        e.preventDefault();
+        onTownPortalRef.current();
+        return;
+      }
       if (e.code === 'Tab') {
         e.preventDefault();
         const eng = engineRef.current;
@@ -277,7 +295,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     engineRef.current?.updateBuild(build);
   }, [build]);
 
-  const runSignature = `${activeRun.mode}:${activeRun.zoneId || activeRun.waystone?.id || 'pinnacle'}:${activeRun.areaLevel}`;
+  const runSignature = `${activeRun.mode}:${activeRun.zoneId || activeRun.waystone?.id || 'pinnacle'}:${activeRun.areaLevel}:${activeRun.isTown ? 'T' : 'C'}:${activeRun.isHideout ? 'H' : ''}:${activeRun.nextZoneLabel || ''}`;
   useEffect(() => {
     engineRef.current?.setRun(activeRun);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -358,34 +376,75 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
       {/* TOP-LEFT: Zone Title, Boss Progress & Recent Drops */}
       <div className="absolute top-3.5 left-4 pointer-events-none space-y-2 max-w-sm">
-        <div className="bg-[#0E0C14]/92 border border-[#2F293D] rounded-md px-3.5 py-2">
+        <div
+          className={`rounded-md px-3.5 py-2 border ${
+            hud.isTown || activeRun.isTown
+              ? 'bg-[#131018]/94 border-[#6B5432]'
+              : 'bg-[#0E0C14]/92 border-[#2F293D]'
+          }`}
+        >
           <div className="flex items-center gap-2">
             <h2 className="font-display text-sm font-bold text-[#F5E6C8]">{activeRun.name}</h2>
-            <span className="text-[11px] font-mono text-[#D4A853]">Lv {activeRun.areaLevel}</span>
-          </div>
-          <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#9E9589] mt-0.5">
-            <span>IIQ +{activeRun.iiq + build.itemQuantity}%</span>
-            <span>·</span>
-            <span>IIR +{activeRun.iir + build.itemRarity}%</span>
-            <span>·</span>
-            <span>DPS {hud.liveDps.toLocaleString()}</span>
-            {hud.portalsRemaining !== null && (
-              <>
-                <span>·</span>
-                <span className={hud.portalsRemaining <= 2 ? 'text-[#F87171] font-semibold' : 'text-[#38BDF8]'}>
-                  {hud.portalsRemaining}/6 Portals
-                </span>
-              </>
-            )}
-          </div>
-          <div className="mt-1.5 flex items-center gap-2">
-            <div className="flex-1 h-1.5 bg-[#221D16] rounded-xs overflow-hidden">
-              <div className="h-full bg-[#D4A853] transition-all duration-150" style={{ width: `${progressPct}%` }} />
-            </div>
-            <span className="text-[10px] font-mono tabular-nums text-[#D4A853]">
-              {hud.bossActive ? 'Boss Spawned' : `${hud.killsInZone}/${hud.killsToBoss} Boss`}
+            <span className="text-[11px] font-mono text-[#D4A853]">
+              {hud.isHideout || activeRun.isHideout
+                ? 'Hideout Sanctuary'
+                : hud.isTown || activeRun.isTown
+                ? `Act ${activeRun.townAct || 1} Town`
+                : `Lv ${activeRun.areaLevel}`}
             </span>
           </div>
+
+          {hud.isTown || activeRun.isTown ? (
+            <div className="mt-1 space-y-2">
+              <div className="text-[11px] font-mono text-[#D4A853]/90">
+                Safe Sanctuary · Life, Ward &amp; Flasks Refilled
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap pointer-events-auto">
+                <button
+                  onClick={onOpenStash}
+                  className="px-2.5 py-1 rounded bg-[#211A2B] border border-[#D4A853]/70 text-[#FDE68A] hover:bg-[#2C2338] text-[11px] font-semibold flex items-center gap-1"
+                >
+                  <Archive className="w-3 h-3 text-[#D4A853]" />
+                  <span>Reliquary Stash</span>
+                </button>
+                {canReturnFromTown && (
+                  <button
+                    onClick={onReturnFromTown}
+                    className="px-2.5 py-1 rounded bg-[#102436] border border-[#38BDF8]/80 text-[#E0F2FE] hover:bg-[#17334C] text-[11px] font-semibold flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3 text-[#38BDF8]" />
+                    <span>{activeRun.nextZoneLabel || 'Return Portal'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#9E9589] mt-0.5">
+                <span>IIQ +{activeRun.iiq + build.itemQuantity}%</span>
+                <span>·</span>
+                <span>IIR +{activeRun.iir + build.itemRarity}%</span>
+                <span>·</span>
+                <span>DPS {hud.liveDps.toLocaleString()}</span>
+                {hud.portalsRemaining !== null && (
+                  <>
+                    <span>·</span>
+                    <span className={hud.portalsRemaining <= 2 ? 'text-[#F87171] font-semibold' : 'text-[#38BDF8]'}>
+                      {hud.portalsRemaining}/6 Portals
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="mt-1.5 flex items-center gap-2">
+                <div className="flex-1 h-1.5 bg-[#221D16] rounded-xs overflow-hidden">
+                  <div className="h-full bg-[#D4A853] transition-all duration-150" style={{ width: `${progressPct}%` }} />
+                </div>
+                <span className="text-[10px] font-mono tabular-nums text-[#D4A853]">
+                  {hud.bossActive ? 'Boss Spawned' : `${hud.killsInZone}/${hud.killsToBoss} Boss`}
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         {recentDrops.length > 0 && (
@@ -671,9 +730,11 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         <div className="bg-[#120F18]/95 border border-[#342C44] rounded-lg px-3 py-2 space-y-2 shadow-2xl">
           <div className="flex items-center justify-between gap-4 text-[10px] font-mono text-[#9E9589] border-b border-[#252031] pb-1.5">
             <span className="truncate">
-              {movementMode === 'wasd'
-                ? `WASD: Move · LMB / Q: ${build.primarySkill.name} (Click Loot/Chests to Interact) · RMB / E: ${build.secondarySkill.name} · Space: Dash · Esc: Menu`
-                : `LMB: Move & Interact · Click Enemy / Shift+LMB / Q: ${build.primarySkill.name} · RMB / E: ${build.secondarySkill.name} · Space: Dash · Esc: Menu`}
+              {hud.isTown || activeRun.isTown
+                ? `Safe Sanctuary · Click Stash, Vendors, Waypoint, Forge${hud.isHideout || activeRun.isHideout ? ', or Map Device' : ''} · ${movementMode === 'wasd' ? 'WASD to Walk' : 'LMB to Walk'} · T: ${canReturnFromTown ? 'Return Portal' : 'Town'}`
+                : movementMode === 'wasd'
+                ? `WASD: Move · LMB / Q: ${build.primarySkill.name} · RMB / E: ${build.secondarySkill.name} · T: ${activeRun.mode === 'campaign' ? 'Town Portal' : 'Hideout Portal'} · Space: Dash`
+                : `LMB: Move & Interact · Shift+LMB / Q: ${build.primarySkill.name} · RMB / E: ${build.secondarySkill.name} · T: ${activeRun.mode === 'campaign' ? 'Town Portal' : 'Hideout Portal'}`}
             </span>
             <span className="text-[#D4A853] shrink-0 tabular-nums">
               {gold.toLocaleString()}g · Lv {level}
@@ -812,6 +873,40 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                   </button>
                 );
               })}
+
+              <button
+                onClick={onTownPortal}
+                title={
+                  hud.isTown || activeRun.isTown
+                    ? canReturnFromTown
+                      ? 'Take Return Portal back to combat zone (T)'
+                      : 'Open Waypoint / World Map (T)'
+                    : activeRun.mode === 'campaign'
+                    ? 'Open Portal to current Act Town (T)'
+                    : 'Open Portal to Ashen Hideout (T)'
+                }
+                className={`px-2.5 py-2 rounded border text-[11px] font-semibold transition-colors whitespace-nowrap flex items-center gap-1 ${
+                  (hud.isTown || activeRun.isTown) && canReturnFromTown
+                    ? 'bg-[#10263A] border-[#38BDF8] text-[#E0F2FE] hover:bg-[#173652]'
+                    : 'bg-[#1E1A2A] border-[#6B5432] text-[#FDE68A] hover:border-[#D4A853]'
+                }`}
+              >
+                {(hud.isTown || activeRun.isTown) && canReturnFromTown ? (
+                  <RotateCcw className="w-3 h-3 text-[#38BDF8]" />
+                ) : (
+                  <Home className="w-3 h-3 text-[#D4A853]" />
+                )}
+                <span>
+                  {hud.isTown || activeRun.isTown
+                    ? canReturnFromTown
+                      ? 'Return'
+                      : 'Town'
+                    : activeRun.mode === 'campaign'
+                    ? 'Town'
+                    : 'Hideout'}
+                </span>
+                <span className="text-[9px] font-mono text-[#B7AFA2]">[T]</span>
+              </button>
 
               <button
                 onClick={onOpenEscapeMenu}

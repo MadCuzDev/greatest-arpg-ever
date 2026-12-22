@@ -9,7 +9,9 @@ import {
   MovementMode,
   OriginId,
   SkillId,
+  TownStationKind,
 } from '../types';
+import { EXILE_HIDEOUT, getTownForAct } from '../data/atlas';
 import {
   CoopCastPayload,
   CoopDamageBroadcast,
@@ -46,9 +48,10 @@ export interface WorldInteractable {
   id: number;
   x: number;
   y: number;
-  kind: 'chest' | 'shrine_frenzy' | 'shrine_greed' | 'shrine_restoration';
+  kind: 'chest' | 'shrine_frenzy' | 'shrine_greed' | 'shrine_restoration' | TownStationKind;
   label: string;
   used: boolean;
+  reusable?: boolean;
 }
 
 export interface MonsterEntity {
@@ -269,6 +272,8 @@ interface PendingInteraction {
 export interface IsometricWorldSnapshot {
   time: number;
   biome: ActiveRunTarget['biome'];
+  isTown: boolean;
+  isHideout: boolean;
   layoutVersion: number;
   origin: OriginId;
   primarySkillColor: string;
@@ -494,10 +499,14 @@ export class ArpgCombatEngine {
         }
       }
 
-      // 2. Clicking Interactable (Chest / Shrine) -> Walk to & activate (works in BOTH modes!)
+      // 2. Clicking Interactable (Chest / Shrine / Town Station) -> Walk to & activate (works in BOTH modes!)
       if (clickedInteractableId !== null) {
         const inter = this.interactables.find((it) => it.id === clickedInteractableId && !it.used);
         if (inter) {
+          if (inter.reusable && Math.hypot(this.px - inter.x, this.py - inter.y) <= 78) {
+            this.activateInteractable(inter);
+            return;
+          }
           this.pendingInteraction = { kind: 'interactable', targetId: inter.id, x: inter.x, y: inter.y };
           this.moveTarget = { x: inter.x, y: inter.y };
           this.moveClickRing = { x: inter.x, y: inter.y, life: 0.35 };
@@ -523,7 +532,12 @@ export class ArpgCombatEngine {
         }
       }
       for (const inter of this.interactables) {
-        if (!inter.used && Math.hypot(wx - inter.x, wy - inter.y) < 42) {
+        const hitR = inter.reusable ? 54 : 42;
+        if (!inter.used && Math.hypot(wx - inter.x, wy - inter.y) < hitR) {
+          if (inter.reusable && Math.hypot(this.px - inter.x, this.py - inter.y) <= 78) {
+            this.activateInteractable(inter);
+            return;
+          }
           this.pendingInteraction = { kind: 'interactable', targetId: inter.id, x: inter.x, y: inter.y };
           this.moveTarget = { x: inter.x, y: inter.y };
           this.moveClickRing = { x: inter.x, y: inter.y, life: 0.35 };
@@ -687,6 +701,164 @@ export class ArpgCombatEngine {
     this.braziers = [];
     this.interactables = [];
 
+    if (this.run.isTown) {
+      const cx = WORLD_W * 0.5;
+      const cy = WORLD_H * 0.5;
+
+      // Circular Sanctuary Courtyard colonnade & warm braziers
+      for (let i = 0; i < 8; i++) {
+        const ang = (Math.PI * 2 * i) / 8 + Math.PI / 8;
+        this.pillars.push({
+          x: cx + Math.cos(ang) * 340,
+          y: cy + Math.sin(ang) * 285,
+          r: 26,
+        });
+        this.braziers.push({
+          x: cx + Math.cos(ang) * 268,
+          y: cy + Math.sin(ang) * 224,
+        });
+      }
+
+      if (this.run.isHideout) {
+        const h = EXILE_HIDEOUT;
+        this.interactables = [
+          {
+            id: this.nextInteractableId++,
+            x: cx,
+            y: cy - 28,
+            kind: 'town_map_device',
+            label: 'Atlas Map Device',
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx - 165,
+            y: cy - 75,
+            kind: 'town_stash',
+            label: 'Reliquary Stash',
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx - 178,
+            y: cy + 68,
+            kind: 'town_waypoint',
+            label: 'Waypoint',
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx + 165,
+            y: cy - 75,
+            kind: 'town_vendor_gear',
+            label: `${h.gearVendorName} (Armorer)`,
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx + 178,
+            y: cy + 68,
+            kind: 'town_vendor_gems',
+            label: `${h.gemVendorName} (Maps & Orbs)`,
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx - 98,
+            y: cy + 150,
+            kind: 'town_forge',
+            label: 'Reliquary Forge',
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx + 98,
+            y: cy + 150,
+            kind: 'town_noticeboard',
+            label: 'Party Noticeboard',
+            used: false,
+            reusable: true,
+          },
+        ];
+      } else {
+        const town = getTownForAct(this.run.townAct || 1);
+        this.interactables = [
+          {
+            id: this.nextInteractableId++,
+            x: cx,
+            y: cy,
+            kind: 'town_waypoint',
+            label: `${town.name} Waypoint`,
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx - 170,
+            y: cy - 35,
+            kind: 'town_stash',
+            label: 'Reliquary Stash',
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx + 170,
+            y: cy - 35,
+            kind: 'town_vendor_gear',
+            label: `${town.gearVendorName} (Buy/Sell)`,
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx + 158,
+            y: cy + 110,
+            kind: 'town_vendor_gems',
+            label: `${town.gemVendorName} (Orbs)`,
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx - 158,
+            y: cy + 110,
+            kind: 'town_forge',
+            label: 'Reliquary Forge',
+            used: false,
+            reusable: true,
+          },
+          {
+            id: this.nextInteractableId++,
+            x: cx - 135,
+            y: cy - 148,
+            kind: 'town_noticeboard',
+            label: 'Party Noticeboard',
+            used: false,
+            reusable: true,
+          },
+        ];
+        if (town.act === 4) {
+          this.interactables.push({
+            id: this.nextInteractableId++,
+            x: cx + 135,
+            y: cy - 148,
+            kind: 'town_map_device',
+            label: 'Atlas Map Device',
+            used: false,
+            reusable: true,
+          });
+        }
+      }
+      return;
+    }
+
     // Grand gothic cathedral nave columns flanking the crimson carpet
     const colXs = [WORLD_W * 0.5 - 240, WORLD_W * 0.5 + 240];
     for (let y = 340; y <= WORLD_H - 300; y += 260) {
@@ -760,6 +932,21 @@ export class ArpgCombatEngine {
 
   private activateInteractable(inter: WorldInteractable) {
     if (inter.used) return;
+    if (inter.reusable) {
+      arpgAudio.playForge(false);
+      this.shockwaves.push({
+        x: inter.x,
+        y: inter.y,
+        maxRadius: 58,
+        color: '#D4A853',
+        secondaryColor: '#38BDF8',
+        life: 0,
+        maxLife: 0.3,
+      });
+      this.events.onInteractableOpened?.({ kind: inter.kind, label: inter.label, x: inter.x, y: inter.y });
+      return;
+    }
+
     inter.used = true;
     arpgAudio.playLootBeam(inter.kind === 'chest' ? 'exalted' : 'unique');
 
@@ -888,10 +1075,48 @@ export class ArpgCombatEngine {
     this.portalOpen = false;
     this.portalTransitionTimer = 0;
     this.portalTriggered = false;
-    this.px = WORLD_W * 0.5;
-    this.py = WORLD_H - 210;
     this.moveTarget = null;
     this.pendingInteraction = null;
+
+    if (this.run.isTown) {
+      this.px = WORLD_W * 0.5;
+      this.py = WORLD_H * 0.5 + 110;
+      this.pFacing = -Math.PI / 2;
+      // Entering any Town or Hideout always refills Life, Ward & Flasks like Path of Exile!
+      this.hp = this.build.maxLife;
+      this.ward = this.build.maxWard;
+      for (const f of this.flasks) f.charges = f.maxCharges;
+      if (this.run.nextZoneLabel) {
+        this.portalOpen = true;
+        this.portalX = WORLD_W * 0.5;
+        this.portalY = WORLD_H * 0.5 - 165;
+      }
+      this.buildDungeonLayout();
+      this.shockwaves.push({
+        x: this.px,
+        y: this.py,
+        maxRadius: 95,
+        color: '#38BDF8',
+        secondaryColor: '#D4A853',
+        life: 0,
+        maxLife: 0.45,
+      });
+      this.dmgNumbers.push({
+        x: this.px,
+        y: this.py - 18,
+        vy: -28,
+        text: this.run.isHideout ? 'Hideout Sanctuary — Flasks Refilled' : 'Town Sanctuary — Life, Ward & Flasks Refilled',
+        color: '#34D399',
+        isCrit: false,
+        life: 0,
+        maxLife: 1.4,
+      });
+      this.serverMonsterIdMap.clear();
+      return;
+    }
+
+    this.px = WORLD_W * 0.5;
+    this.py = WORLD_H - 210;
     if (fullHeal) {
       this.hp = this.build.maxLife;
       this.ward = this.build.maxWard;
@@ -1162,7 +1387,7 @@ export class ArpgCombatEngine {
     }
 
     // Cosmetic ally projectiles (Tempest Lance, Sanguine Blades, Gale Barrage)
-    const count = Math.max(1, Math.min(7, cast.projCount));
+    const count = Math.max(1, Math.round(cast.projCount));
     const shape: ProjectileEntity['shape'] =
       cast.skillId === 'tempest_lance'
         ? 'spear'
@@ -1423,7 +1648,7 @@ export class ArpgCombatEngine {
   }
 
   private tryCastPrimary(targetX: number, targetY: number) {
-    if (this.primaryCd > 0) return;
+    if (this.run.isTown || this.primaryCd > 0) return;
     const pSkill = this.build.primarySkill;
     const buffs = this.getEffectiveBuffs();
     this.primaryMaxCd = 1 / Math.max(0.25, pSkill.castsPerSec * buffs.speedMult);
@@ -1455,7 +1680,7 @@ export class ArpgCombatEngine {
   }
 
   private tryCastSecondary(targetX: number, targetY: number) {
-    if (this.secondaryCd > 0) return;
+    if (this.run.isTown || this.secondaryCd > 0) return;
     const sSkill = this.build.secondarySkill;
     const buffs = this.getEffectiveBuffs();
     this.secondaryMaxCd = Math.max(0.65, (1 / Math.max(0.25, sSkill.castsPerSec * buffs.speedMult)) * 1.35);
@@ -1509,8 +1734,8 @@ export class ArpgCombatEngine {
       this.ward = Math.min(this.build.maxWard, this.ward + (this.build.maxWard * 0.35 + 14) * dt);
     }
 
-    // Reinforce packs or spawn Boss (Solo mode only; Co-op is server-authoritative)
-    if (!this.coopBridge) {
+    // Reinforce packs or spawn Boss (Solo combat zones only; Towns/Hideout are safe sanctuaries!)
+    if (!this.coopBridge && !this.run.isTown) {
       if (!this.bossSpawned) {
         if (this.killsInZone >= this.run.killsToBoss) {
           this.spawnBoss();
@@ -1669,6 +1894,8 @@ export class ArpgCombatEngine {
         groundLootCount: this.lootBeams.length,
         autoPilot: this.autoPilot,
         movementMode: this.movementMode,
+        isTown: Boolean(this.run.isTown),
+        isHideout: Boolean(this.run.isHideout),
       });
     }
   }
@@ -1694,7 +1921,8 @@ export class ArpgCombatEngine {
         const dx = this.moveTarget.x - this.px;
         const dy = this.moveTarget.y - this.py;
         const d = Math.hypot(dx, dy);
-        if (d > 28) {
+        const reachDist = this.pendingInteraction.kind === 'interactable' && this.run.isTown ? 50 : 28;
+        if (d > reachDist) {
           mx = dx / d;
           my = dy / d;
           this.exileAction =
@@ -1716,7 +1944,7 @@ export class ArpgCombatEngine {
       }
 
       // In WASD mode: Left Click NEVER moves on empty ground — holding LMB or Q attacks toward cursor!
-      if ((this.leftMouseDown && !this.pendingInteraction) || this.keysDown.has('KeyQ')) {
+      if (!this.run.isTown && ((this.leftMouseDown && !this.pendingInteraction) || this.keysDown.has('KeyQ'))) {
         this.tryCastPrimary(this.mouseWorldX, this.mouseWorldY);
         this.exileAction = `Casting ${this.build.primarySkill.name}`;
       }
@@ -1726,7 +1954,8 @@ export class ArpgCombatEngine {
         const dx = this.moveTarget.x - this.px;
         const dy = this.moveTarget.y - this.py;
         const d = Math.hypot(dx, dy);
-        if (d > 28) {
+        const reachDist = this.pendingInteraction.kind === 'interactable' && this.run.isTown ? 50 : 28;
+        if (d > reachDist) {
           mx = dx / d;
           my = dy / d;
         } else {
@@ -1805,6 +2034,10 @@ export class ArpgCombatEngine {
   }
 
   private updateAutoPilotAI(dt: number) {
+    if (this.run.isTown) {
+      this.exileAction = this.run.isHideout ? 'Resting in Hideout' : 'Resting in Town';
+      return;
+    }
     const buffs = this.getEffectiveBuffs();
     const moveSpd = 195 * (this.build.moveSpeed / 100) * buffs.moveSpeedMult;
 
@@ -2001,13 +2234,15 @@ export class ArpgCombatEngine {
     shape: ProjectileEntity['shape'],
     forceRing = false
   ) {
-    const count = Math.max(1, Math.min(18, skill.projectiles));
+    const count = Math.max(1, Math.round(skill.projectiles));
     const speed = shape === 'spear' ? 620 : shape === 'arrow' ? 650 : shape === 'dagger' ? 540 : 460;
     const isRing = forceRing || skill.novaRingCast;
 
     for (let i = 0; i < count; i++) {
       let ang = baseAngle;
-      if (isRing) {
+      if (skill.randomProjectileDirections) {
+        ang = Math.random() * Math.PI * 2;
+      } else if (isRing) {
         ang = baseAngle + (Math.PI * 2 * i) / count;
       } else if (count > 1) {
         const totalSpread = Math.min(1.5, 0.18 * (count - 1));
@@ -2995,6 +3230,8 @@ export class ArpgCombatEngine {
     return {
       time: this.time,
       biome: this.run.biome,
+      isTown: Boolean(this.run.isTown),
+      isHideout: Boolean(this.run.isHideout),
       layoutVersion: this.layoutVersion,
       origin: this.build.origin,
       primarySkillColor: this.build.primarySkill.color,
@@ -3015,12 +3252,15 @@ export class ArpgCombatEngine {
       portalOpen: this.portalOpen,
       portalX: this.portalX,
       portalY: this.portalY,
-      portalLabel:
-        this.run.mode === 'campaign'
-          ? this.run.nextZoneLabel
-            ? `PORTAL -> ${this.run.nextZoneLabel.toUpperCase()}`
-            : 'CAMPAIGN COMPLETE — OPEN ATLAS MAP DEVICE'
-          : 'MAP CLEARED — RETURN TO MAP DEVICE',
+      portalLabel: this.run.isTown
+        ? this.run.nextZoneLabel
+          ? `RETURN PORTAL -> ${this.run.nextZoneLabel.toUpperCase()}`
+          : 'TOWN PORTAL'
+        : this.run.mode === 'campaign'
+        ? this.run.nextZoneLabel
+          ? `PORTAL -> ${this.run.nextZoneLabel.toUpperCase()}`
+          : 'CAMPAIGN COMPLETE — ENTER HIDEOUT & ATLAS'
+        : 'MAP CLEARED — RETURN TO HIDEOUT',
       pillars: this.pillars,
       braziers: this.braziers,
       interactables: this.interactables,

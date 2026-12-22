@@ -125,6 +125,10 @@ function sanitizeRun(raw: unknown): ActiveRunTarget {
       : 'cathedral';
   return {
     mode,
+    isTown: Boolean(r.isTown),
+    isHideout: Boolean(r.isHideout),
+    townAct:
+      r.townAct === 1 || r.townAct === 2 || r.townAct === 3 || r.townAct === 4 ? r.townAct : undefined,
     zoneId: typeof r.zoneId === 'string' ? r.zoneId.slice(0, 64) : undefined,
     nextZoneId: typeof r.nextZoneId === 'string' ? r.nextZoneId.slice(0, 64) : undefined,
     nextZoneLabel: typeof r.nextZoneLabel === 'string' ? r.nextZoneLabel.slice(0, 80) : undefined,
@@ -362,16 +366,19 @@ function resetRoomZone(room: CoopRoom, nextRun: ActiveRunTarget) {
   room.portalsRemaining = room.run.mode === 'campaign' ? null : (room.run.portalsRemaining ?? 6);
   room.spawnTimer = 0.5;
 
-  // Position party members near the southern cathedral entrance together
+  // Position party members together (Town courtyard or southern dungeon entrance)
   let idx = 0;
   for (const m of room.members.values()) {
     m.x = WORLD_W * 0.5 + (idx - 1) * 58;
-    m.y = WORLD_H - 210 + (idx % 2) * 32;
+    m.y = room.run.isTown ? WORLD_H * 0.5 + 110 + (idx % 2) * 24 : WORLD_H - 210 + (idx % 2) * 32;
     m.alive = true;
     m.hp = m.maxHp;
     m.ward = m.maxWard;
     idx++;
   }
+
+  // Zero monsters spawn in Towns or Hideouts
+  if (room.run.isTown) return;
 
   // Pre-populate initial pack so the cathedral feels alive immediately
   const initialCount = 6 + Math.min(4, room.members.size * 2);
@@ -419,8 +426,8 @@ setInterval(() => {
     const livingMembers = Array.from(room.members.values()).filter((m) => m.alive);
     const maxMobs = 10 + Math.min(8, room.members.size * 2) + Math.floor(room.run.packSize / 25);
 
-    // Spawn packs until Boss is cleared
-    if (!room.exitPortalOpen) {
+    // Spawn packs until Boss is cleared (disabled in Towns & Hideout)
+    if (!room.exitPortalOpen && !room.run.isTown) {
       room.spawnTimer -= dt;
       if (room.spawnTimer <= 0 && room.monsters.size < maxMobs) {
         const pack = room.bossActive ? 1 : 2 + Math.floor(Math.random() * 2);
@@ -741,7 +748,7 @@ async function startServer() {
               targetY: clamp(Number(msg.targetY), 0, WORLD_H),
               element,
               aoeMult: clamp(Number(msg.aoeMult ?? 1), 0.5, 4),
-              projCount: clamp(Math.round(Number(msg.projCount ?? 1)), 1, 9),
+              projCount: Math.max(1, Math.round(Number(msg.projCount ?? 1))),
               chains: clamp(Math.round(Number(msg.chains ?? 0)), 0, 8),
               pierce: clamp(Math.round(Number(msg.pierce ?? 0)), 0, 8),
             },

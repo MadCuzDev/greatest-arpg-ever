@@ -16,7 +16,9 @@ import {
 import {
   ATLAS_MAPS,
   buildCampaignRun,
+  buildHideoutRun,
   buildPinnacleRun,
+  buildTownRun,
   buildWaystoneRun,
   CAMPAIGN_ZONES,
   doesMapMeetBonusObjective,
@@ -25,6 +27,17 @@ import {
   rollWaystoneWithOrb,
   sumAtlasEffects,
 } from './game/data/atlas';
+import {
+  ARCANIST_VENDOR_OFFERS,
+  generateVendorGearStock,
+  getVendorSellQuote,
+  VendorGearOffer,
+} from './game/data/townVendors';
+import {
+  INVENTORY_COLS,
+  INVENTORY_ROWS,
+  tryAddItemToGrid,
+} from './game/inventoryGrid';
 import {
   applyCurrencyToItem,
   generateBossSignatureUnique,
@@ -79,10 +92,11 @@ import { ArenaCanvas, DrawerPanelId } from './components/ArenaCanvas';
 import { AtlasPanel } from './components/AtlasPanel';
 import { CoopPanel } from './components/CoopPanel';
 import { ForgeSanctumPanel } from './components/ForgeSanctumPanel';
-import { GearSlatesPanel } from './components/GearSlatesPanel';
+import { GearSlatesPanel, InventoryBundle } from './components/GearSlatesPanel';
 import { OriginSelect } from './components/OriginSelect';
 import { PassiveWebPanel } from './components/PassiveWebPanel';
 import { SkillsPanel } from './components/SkillsPanel';
+import { TownModal, TownModalMode } from './components/TownModal';
 
 const CURRENCY_WEIGHTS: { id: CurrencyId; weight: number }[] = [
   { id: 'transmute', weight: 22 },
@@ -118,6 +132,14 @@ export default function App() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
+  const [townReturnRun, setTownReturnRun] = useState<ActiveRunTarget | null>(null);
+  const townReturnRunRef = useRef<ActiveRunTarget | null>(null);
+  townReturnRunRef.current = townReturnRun;
+  const [activeTownModal, setActiveTownModal] = useState<TownModalMode | null>(null);
+  const [atlasInitialTab, setAtlasInitialTab] = useState<'campaign' | 'atlas'>('campaign');
+  const [vendorStockByAct, setVendorStockByAct] = useState<
+    Record<number, { level: number; offers: VendorGearOffer[] }>
+  >({});
 
   // Firebase Auth, Cloud Save & Real-Time Online Co-op State
   const [user, setUser] = useState<User | null>(null);
@@ -184,6 +206,8 @@ export default function App() {
     autoPilot: false,
     movementMode: state.movementMode || 'wasd',
     portalsRemaining: state.activeRun.portalsRemaining ?? null,
+    isTown: Boolean(state.activeRun.isTown),
+    isHideout: Boolean(state.activeRun.isHideout),
   }));
 
   useEffect(() => {
@@ -241,7 +265,7 @@ export default function App() {
           let gold = prev.gold + Math.round((isBoss ? 85 : isRare ? 24 : isMagic ? 10 : 4) * iiqMult);
           const currencies = { ...prev.currencies };
           const crests = { ...prev.crests };
-          const inventory = [...prev.inventory];
+          let inventory = [...prev.inventory];
           const slateStash = [...prev.slateStash];
           const jewelStash = [...prev.jewelStash];
           const waystones = [...prev.waystones];
@@ -275,21 +299,27 @@ export default function App() {
             if (isBoss && prev.activeRun.bossVariant && prev.activeRun.bossVariant !== 'pinnacle_sovereign') {
               const actZone = CAMPAIGN_ZONES.find((z) => z.id === prev.activeRun.zoneId);
               const isFirstActClear = actZone ? !prev.completedActBosses.includes(actZone.act) : false;
-              if ((isFirstActClear || Math.random() < 0.65) && inventory.length < 36) {
+              if (isFirstActClear || Math.random() < 0.65) {
                 const sigUnique = generateBossSignatureUnique(
                   prev.activeRun.bossVariant,
                   prev.activeRun.areaLevel,
                   atlasFx.uniqueLpChancePct + 55
                 );
                 if (sigUnique) {
-                  inventory.unshift(sigUnique);
-                  engineRef.current?.spawnLootVisual(
-                    x,
-                    y,
-                    `${sigUnique.name} (${sigUnique.legendaryPotential ?? 1} LP)`,
-                    'unique'
-                  );
-                  pushDrop(`Act Boss Unique: ${sigUnique.name} (${sigUnique.legendaryPotential ?? 1} LP)`, 'unique');
+                  const placedSig = tryAddItemToGrid(inventory, sigUnique, INVENTORY_COLS, INVENTORY_ROWS);
+                  if (placedSig) {
+                    inventory = placedSig;
+                    engineRef.current?.spawnLootVisual(
+                      x,
+                      y,
+                      `${sigUnique.name} (${sigUnique.legendaryPotential ?? 1} LP)`,
+                      'unique'
+                    );
+                    pushDrop(`Act Boss Unique: ${sigUnique.name} (${sigUnique.legendaryPotential ?? 1} LP)`, 'unique');
+                  } else {
+                    gold += 95;
+                    pushDrop(`Inventory Full — Converted ${sigUnique.name} to 95g`, 'unique');
+                  }
                 }
               }
             }
@@ -315,25 +345,28 @@ export default function App() {
 
               if (autoSalvage) {
                 gold += dropped.rarity === 'rare' ? 18 : dropped.rarity === 'magic' ? 9 : 4;
-              } else if (inventory.length < 36) {
-                inventory.unshift(dropped);
-                if (dropped.rarity === 'unique') {
-                  engineRef.current?.spawnLootVisual(
-                    x,
-                    y,
-                    `${dropped.name} (${dropped.legendaryPotential ?? 0} LP)`,
-                    'unique'
-                  );
-                  pushDrop(`${dropped.name} (${dropped.legendaryPotential ?? 0} LP)`, 'unique');
-                } else if (dropped.rarity === 'exalted') {
-                  engineRef.current?.spawnLootVisual(x, y, `EXALTED ${dropped.baseName}`, 'exalted');
-                  pushDrop(`Exalted ${dropped.name}`, 'exalted');
-                } else if (dropped.rarity === 'rare') {
-                  engineRef.current?.spawnLootVisual(x, y, dropped.name, 'rare');
-                  if (isBoss || isRare) pushDrop(dropped.name, 'rare');
-                }
               } else {
-                gold += 14;
+                const placed = tryAddItemToGrid(inventory, dropped, INVENTORY_COLS, INVENTORY_ROWS);
+                if (placed) {
+                  inventory = placed;
+                  if (dropped.rarity === 'unique') {
+                    engineRef.current?.spawnLootVisual(
+                      x,
+                      y,
+                      `${dropped.name} (${dropped.legendaryPotential ?? 0} LP)`,
+                      'unique'
+                    );
+                    pushDrop(`${dropped.name} (${dropped.legendaryPotential ?? 0} LP)`, 'unique');
+                  } else if (dropped.rarity === 'exalted') {
+                    engineRef.current?.spawnLootVisual(x, y, `EXALTED ${dropped.baseName}`, 'exalted');
+                    pushDrop(`Exalted ${dropped.name}`, 'exalted');
+                  } else if (dropped.rarity === 'rare') {
+                    engineRef.current?.spawnLootVisual(x, y, dropped.name, 'rare');
+                    if (isBoss || isRare) pushDrop(dropped.name, 'rare');
+                  }
+                } else {
+                  gold += 14;
+                }
               }
             }
           }
@@ -527,9 +560,53 @@ export default function App() {
         });
       },
       onInteractableOpened: ({ kind, label, x, y }) => {
+        if (kind === 'town_waypoint') {
+          setActiveTownModal(null);
+          setAtlasInitialTab('campaign');
+          setActiveDrawer('atlas');
+          return;
+        }
+        if (kind === 'town_map_device') {
+          setActiveTownModal(null);
+          setAtlasInitialTab('atlas');
+          setActiveDrawer('atlas');
+          return;
+        }
+        if (kind === 'town_stash') {
+          if (stateRef.current.activeRun.isTown) {
+            setActiveDrawer(null);
+            setActiveTownModal('stash');
+          }
+          return;
+        }
+        if (kind === 'town_vendor_gear') {
+          if (stateRef.current.activeRun.isTown) {
+            setActiveDrawer(null);
+            setActiveTownModal('vendor_gear');
+          }
+          return;
+        }
+        if (kind === 'town_vendor_gems') {
+          if (stateRef.current.activeRun.isTown) {
+            setActiveDrawer(null);
+            setActiveTownModal('vendor_gems');
+          }
+          return;
+        }
+        if (kind === 'town_forge') {
+          setActiveTownModal(null);
+          setActiveDrawer('forge');
+          return;
+        }
+        if (kind === 'town_noticeboard') {
+          setActiveTownModal(null);
+          setActiveDrawer('coop');
+          return;
+        }
+
         setState((prev) => {
           const currencies = { ...prev.currencies };
-          const inventory = [...prev.inventory];
+          let inventory = [...prev.inventory];
           const recentDrops = [...prev.recentDrops];
           let gold = prev.gold;
 
@@ -547,8 +624,9 @@ export default function App() {
               25,
               false
             );
-            if (inventory.length < 36) {
-              inventory.unshift(dropped);
+            const placed = tryAddItemToGrid(inventory, dropped, INVENTORY_COLS, INVENTORY_ROWS);
+            if (placed) {
+              inventory = placed;
               const tier = dropped.rarity === 'unique' ? 'unique' : dropped.rarity === 'exalted' ? 'exalted' : 'rare';
               engineRef.current?.spawnLootVisual(x, y, dropped.name, tier);
               recentDrops.unshift({
@@ -556,6 +634,14 @@ export default function App() {
                 timestamp: Date.now(),
                 text: `${label}: ${dropped.name}`,
                 rarity: tier,
+              });
+            } else {
+              gold += 35;
+              recentDrops.unshift({
+                id: nextUid('chf'),
+                timestamp: Date.now(),
+                text: `${label}: Inventory full (+35g)`,
+                rarity: 'rare',
               });
             }
           } else {
@@ -581,10 +667,27 @@ export default function App() {
         const activeCoop = coopRoomRef.current;
         const isCoopHost = !activeCoop || activeCoop.hostClientId === localClientIdRef.current;
 
+        // Return Portal inside an Act Town or Exile Hideout
+        if (run.isTown && townReturnRunRef.current) {
+          if (!isCoopHost) return;
+          const backRun = townReturnRunRef.current;
+          setTownReturnRun(null);
+          setActiveTownModal(null);
+          setActiveDrawer(null);
+          if (activeCoop) {
+            coopClientRef.current?.changeZone(backRun);
+          } else {
+            setState((prev) => ({ ...prev, activeRun: backRun }));
+          }
+          return;
+        }
+
         if (run.mode === 'campaign' && run.nextZoneId) {
           const nextZone = CAMPAIGN_ZONES.find((z) => z.id === run.nextZoneId);
           if (nextZone) {
             if (!isCoopHost) return; // Wait for Party Leader to transition the party
+            setTownReturnRun(null);
+            setActiveTownModal(null);
             const nextRun = buildCampaignRun(nextZone);
             if (activeCoop) {
               coopClientRef.current?.changeZone(nextRun);
@@ -594,33 +697,36 @@ export default function App() {
             return;
           }
         }
-        // Finale or completed Atlas/Pinnacle map portal -> open Map Device & return safely to Act 4 Hub
-        if (run.mode !== 'campaign') {
-          const hubZone = CAMPAIGN_ZONES[CAMPAIGN_ZONES.length - 1];
-          const hubRun = buildCampaignRun(hubZone);
-          if (activeCoop && isCoopHost) {
-            coopClientRef.current?.changeZone(hubRun);
-          } else if (!activeCoop) {
-            setState((prev) => ({ ...prev, activeRun: hubRun }));
-          }
+        // Campaign Finale or completed Atlas/Pinnacle map portal -> return safely to Ashen Hideout & open Map Device
+        const hideoutRun = buildHideoutRun();
+        setTownReturnRun(null);
+        setActiveTownModal(null);
+        if (activeCoop && isCoopHost) {
+          coopClientRef.current?.changeZone(hideoutRun);
+        } else if (!activeCoop) {
+          setState((prev) => ({ ...prev, activeRun: hideoutRun }));
         }
+        setAtlasInitialTab('atlas');
         setActiveDrawer('atlas');
       },
       onMapPortalsExhausted: (run: ActiveRunTarget) => {
-        const hubZone = CAMPAIGN_ZONES[CAMPAIGN_ZONES.length - 1];
+        const hideoutRun = buildHideoutRun();
+        setTownReturnRun(null);
+        setActiveTownModal(null);
         setState((prev) => ({
           ...prev,
-          activeRun: buildCampaignRun(hubZone),
+          activeRun: hideoutRun,
           recentDrops: [
             {
               id: nextUid('fail'),
               timestamp: Date.now(),
-              text: `Map Failed (0/6 Portals): ${run.name} — Returned to Map Device`,
+              text: `Map Failed (0/6 Portals): ${run.name} — Returned to Ashen Hideout`,
               rarity: 'boss' as const,
             },
             ...prev.recentDrops,
           ].slice(0, 12),
         }));
+        setAtlasInitialTab('atlas');
         setActiveDrawer('atlas');
       },
     }),
@@ -628,6 +734,7 @@ export default function App() {
   );
 
   const handleToggleDrawer = useCallback((panel: Exclude<DrawerPanelId, null>) => {
+    setActiveTownModal(null);
     setActiveDrawer((cur) => (cur === panel ? null : panel));
   }, []);
 
@@ -636,6 +743,10 @@ export default function App() {
   const handleEscapeKey = useCallback(() => {
     if (saveModalOpen) {
       setSaveModalOpen(false);
+      return;
+    }
+    if (activeTownModal) {
+      setActiveTownModal(null);
       return;
     }
     if (escapeMenuOpen) {
@@ -652,9 +763,10 @@ export default function App() {
     }
     setEscapeView('main');
     setEscapeMenuOpen(true);
-  }, [activeDrawer, escapeMenuOpen, escapeView, saveModalOpen]);
+  }, [activeDrawer, activeTownModal, escapeMenuOpen, escapeView, saveModalOpen]);
 
   const handleOpenEscapeMenu = useCallback(() => {
+    setActiveTownModal(null);
     setActiveDrawer(null);
     setEscapeView('main');
     setEscapeMenuOpen(true);
@@ -673,6 +785,7 @@ export default function App() {
     setEscapeMenuOpen(false);
     setEscapeView('main');
     setActiveDrawer(null);
+    setActiveTownModal(null);
     setSaveModalOpen(false);
     setState((prev) => ({ ...prev, started: false, paused: false }));
   }, []);
@@ -825,21 +938,24 @@ export default function App() {
     });
   }, []);
 
-  const handleEquipItem = useCallback((itemId: string) => {
-    setState((prev) => {
-      const item = prev.inventory.find((i) => i.id === itemId);
-      if (!item) return prev;
-      const prevEquipped = prev.equipment[item.slot];
-      const nextInv = prev.inventory.filter((i) => i.id !== itemId);
-      if (prevEquipped) nextInv.unshift(prevEquipped);
-      arpgAudio.playForge(false);
-      return {
-        ...prev,
-        equipment: { ...prev.equipment, [item.slot]: item },
-        inventory: nextInv,
-      };
-    });
-  }, []);
+  const handleUpdateGearBundle = useCallback(
+    (updater: (cur: InventoryBundle) => InventoryBundle) => {
+      setState((prev) => {
+        const next = updater({
+          equipment: prev.equipment,
+          inventory: prev.inventory,
+          stash: prev.stash,
+        });
+        return {
+          ...prev,
+          equipment: next.equipment,
+          inventory: next.inventory,
+          stash: next.stash,
+        };
+      });
+    },
+    []
+  );
 
   const handleSalvageItem = useCallback((itemId: string) => {
     setState((prev) => {
@@ -1378,7 +1494,304 @@ export default function App() {
     } else {
       setState((prev) => ({ ...prev, activeRun: nextRun }));
     }
+    setTownReturnRun(null);
+    setActiveTownModal(null);
     setActiveDrawer(null);
+  }, []);
+
+  const handleEnterTown = useCallback((act: 1 | 2 | 3 | 4, rememberReturn = false) => {
+    const curRun = stateRef.current.activeRun;
+    const returnTarget = rememberReturn && !curRun.isTown ? curRun : null;
+    const townRun = buildTownRun(act, returnTarget);
+    const activeCoop = coopRoomRef.current;
+    if (activeCoop) {
+      if (activeCoop.hostClientId !== localClientIdRef.current) {
+        setCoopError('Only the Party Leader can travel to Town in Online Co-op.');
+        setActiveDrawer('coop');
+        return;
+      }
+      coopClientRef.current?.changeZone(townRun);
+    } else {
+      setState((prev) => ({ ...prev, activeRun: townRun }));
+    }
+    setTownReturnRun(returnTarget);
+    setActiveTownModal(null);
+    setActiveDrawer(null);
+    arpgAudio.playLevelUp();
+  }, []);
+
+  const handleEnterHideout = useCallback((rememberReturn = false) => {
+    const curRun = stateRef.current.activeRun;
+    const returnTarget = rememberReturn && !curRun.isTown ? curRun : null;
+    const hideoutRun = buildHideoutRun(returnTarget);
+    const activeCoop = coopRoomRef.current;
+    if (activeCoop) {
+      if (activeCoop.hostClientId !== localClientIdRef.current) {
+        setCoopError('Only the Party Leader can travel to the Hideout in Online Co-op.');
+        setActiveDrawer('coop');
+        return;
+      }
+      coopClientRef.current?.changeZone(hideoutRun);
+    } else {
+      setState((prev) => ({ ...prev, activeRun: hideoutRun }));
+    }
+    setTownReturnRun(returnTarget);
+    setActiveTownModal(null);
+    setActiveDrawer(null);
+    arpgAudio.playLevelUp();
+  }, []);
+
+  const handleReturnFromTown = useCallback(() => {
+    const backRun = townReturnRunRef.current;
+    if (!backRun) return;
+    const activeCoop = coopRoomRef.current;
+    if (activeCoop) {
+      if (activeCoop.hostClientId !== localClientIdRef.current) {
+        setCoopError('Only the Party Leader can take the Return Portal in Online Co-op.');
+        setActiveDrawer('coop');
+        return;
+      }
+      coopClientRef.current?.changeZone(backRun);
+    } else {
+      setState((prev) => ({ ...prev, activeRun: backRun }));
+    }
+    setTownReturnRun(null);
+    setActiveTownModal(null);
+    setActiveDrawer(null);
+    arpgAudio.playLevelUp();
+  }, []);
+
+  const handleTownPortal = useCallback(() => {
+    const curRun = stateRef.current.activeRun;
+    if (curRun.isTown) {
+      if (townReturnRunRef.current) {
+        handleReturnFromTown();
+      } else {
+        setAtlasInitialTab(curRun.isHideout ? 'atlas' : 'campaign');
+        setActiveDrawer('atlas');
+      }
+      return;
+    }
+    if (curRun.mode === 'atlas' || curRun.mode === 'pinnacle') {
+      handleEnterHideout(true);
+      return;
+    }
+    const z = CAMPAIGN_ZONES.find((cz) => cz.id === curRun.zoneId);
+    const act = (z?.act ?? Math.min(4, Math.floor(stateRef.current.unlockedCampaignIndex / 5) + 1)) as 1 | 2 | 3 | 4;
+    handleEnterTown(act, true);
+  }, [handleEnterHideout, handleEnterTown, handleReturnFromTown]);
+
+  const handleOpenStash = useCallback(() => {
+    if (!stateRef.current.activeRun.isTown) return;
+    setActiveDrawer(null);
+    setActiveTownModal('stash');
+  }, []);
+
+  const activeTownAct = (
+    state.activeRun.townAct ??
+    (state.activeRun.isHideout
+      ? 4
+      : CAMPAIGN_ZONES.find((z) => z.id === state.activeRun.zoneId)?.act ??
+        Math.min(4, Math.floor(state.unlockedCampaignIndex / 5) + 1))
+  ) as 1 | 2 | 3 | 4;
+
+  // Lazily stock Act Armorer vendor when entering town or leveling up
+  useEffect(() => {
+    if (!state.started || !state.activeRun.isTown) return;
+    setVendorStockByAct((prev) => {
+      const existing = prev[activeTownAct];
+      if (existing && existing.level === state.level && existing.offers.length > 0) return prev;
+      return {
+        ...prev,
+        [activeTownAct]: {
+          level: state.level,
+          offers: generateVendorGearStock(activeTownAct, state.level),
+        },
+      };
+    });
+  }, [state.started, state.activeRun.isTown, activeTownAct, state.level]);
+
+  // Safety guard: never keep Town Stash/Vendor modals open outside a Town or Hideout
+  useEffect(() => {
+    if (!state.activeRun.isTown && activeTownModal) {
+      setActiveTownModal(null);
+    }
+  }, [state.activeRun.isTown, activeTownModal]);
+
+  const handleBuyVendorGear = useCallback(
+    (offerId: string) => {
+      const stockEntry = vendorStockByAct[activeTownAct];
+      const offer = stockEntry?.offers.find((o) => o.id === offerId);
+      if (!offer) return;
+      if (stateRef.current.gold < offer.goldCost) return;
+
+      const placed = tryAddItemToGrid(
+        stateRef.current.inventory,
+        offer.item,
+        INVENTORY_COLS,
+        INVENTORY_ROWS
+      );
+      if (!placed) {
+        setState((prev) => ({
+          ...prev,
+          recentDrops: [
+            {
+              id: nextUid('invf'),
+              timestamp: Date.now(),
+              text: `12×5 Inventory grid is full — stash or sell items first.`,
+              rarity: 'boss' as const,
+            },
+            ...prev.recentDrops,
+          ].slice(0, 12),
+        }));
+        return;
+      }
+
+      arpgAudio.playForge(false);
+      const dropRarity: DropLogEntry['rarity'] =
+        offer.item.rarity === 'exalted' ? 'exalted' : 'rare';
+      setState((prev) => ({
+        ...prev,
+        gold: prev.gold - offer.goldCost,
+        inventory: placed,
+        recentDrops: [
+          {
+            id: nextUid('buyg'),
+            timestamp: Date.now(),
+            text: `Purchased ${offer.item.name} (-${offer.goldCost}g)`,
+            rarity: dropRarity,
+          },
+          ...prev.recentDrops,
+        ].slice(0, 12),
+      }));
+      setVendorStockByAct((prev) => ({
+        ...prev,
+        [activeTownAct]: {
+          level: stateRef.current.level,
+          offers: (prev[activeTownAct]?.offers || []).filter((o) => o.id !== offerId),
+        },
+      }));
+    },
+    [activeTownAct, vendorStockByAct]
+  );
+
+  const handleRefreshVendorGear = useCallback(() => {
+    if (stateRef.current.gold < 40) return;
+    arpgAudio.playForge(false);
+    setState((prev) => ({ ...prev, gold: prev.gold - 40 }));
+    setVendorStockByAct((prev) => ({
+      ...prev,
+      [activeTownAct]: {
+        level: stateRef.current.level,
+        offers: generateVendorGearStock(activeTownAct, stateRef.current.level),
+      },
+    }));
+  }, [activeTownAct]);
+
+  const handleSellItemToVendor = useCallback((itemId: string) => {
+    setState((prev) => {
+      const item = prev.inventory.find((i) => i.id === itemId);
+      if (!item) return prev;
+      const quote = getVendorSellQuote(item);
+      const nextCurrencies = { ...prev.currencies };
+      if (quote.currency) {
+        nextCurrencies[quote.currency.id] =
+          (nextCurrencies[quote.currency.id] || 0) + quote.currency.amount;
+      }
+      arpgAudio.playForge(false);
+      return {
+        ...prev,
+        gold: prev.gold + quote.gold,
+        currencies: nextCurrencies,
+        inventory: prev.inventory.filter((i) => i.id !== itemId),
+      };
+    });
+  }, []);
+
+  const handleSellAllLowToVendor = useCallback(() => {
+    setState((prev) => {
+      const kept = [];
+      let goldGain = 0;
+      const nextCurrencies = { ...prev.currencies };
+      for (const it of prev.inventory) {
+        if (it.rarity === 'normal' || it.rarity === 'magic') {
+          const q = getVendorSellQuote(it);
+          goldGain += q.gold;
+          if (q.currency) {
+            nextCurrencies[q.currency.id] =
+              (nextCurrencies[q.currency.id] || 0) + q.currency.amount;
+          }
+        } else {
+          kept.push(it);
+        }
+      }
+      if (goldGain === 0) return prev;
+      arpgAudio.playForge(false);
+      return {
+        ...prev,
+        gold: prev.gold + goldGain,
+        currencies: nextCurrencies,
+        inventory: kept,
+      };
+    });
+  }, []);
+
+  const handleBuyArcanistOffer = useCallback((offerId: string) => {
+    const offer = ARCANIST_VENDOR_OFFERS.find((o) => o.id === offerId);
+    if (!offer) return;
+    setState((prev) => {
+      if (prev.gold < offer.goldCost) return prev;
+      arpgAudio.playForge(offer.kind === 'slate' || offer.kind === 'map');
+
+      if (offer.kind === 'currency' && offer.currencyId) {
+        return {
+          ...prev,
+          gold: prev.gold - offer.goldCost,
+          currencies: {
+            ...prev.currencies,
+            [offer.currencyId]: (prev.currencies[offer.currencyId] || 0) + offer.amount,
+          },
+        };
+      }
+      if (offer.kind === 'jewel') {
+        const jw = generatePassiveJewel(Math.max(prev.level, 10));
+        return {
+          ...prev,
+          gold: prev.gold - offer.goldCost,
+          jewelStash: [jw, ...prev.jewelStash].slice(0, 24),
+          recentDrops: [
+            { id: nextUid('bjw'), timestamp: Date.now(), text: `Purchased Jewel: ${jw.name}`, rarity: 'rare' as const },
+            ...prev.recentDrops,
+          ].slice(0, 12),
+        };
+      }
+      if (offer.kind === 'slate') {
+        const sl = generateDivinitySlate(Math.max(prev.level, 12));
+        return {
+          ...prev,
+          gold: prev.gold - offer.goldCost,
+          slateStash: [sl, ...prev.slateStash].slice(0, 24),
+          recentDrops: [
+            { id: nextUid('bsl'), timestamp: Date.now(), text: `Purchased Slate: ${sl.talentName}`, rarity: 'slate' as const },
+            ...prev.recentDrops,
+          ].slice(0, 12),
+        };
+      }
+      if (offer.kind === 'map') {
+        const mapTier = Math.floor(Math.random() * 3) + 1;
+        const ws = generateWaystone(mapTier, 'normal');
+        return {
+          ...prev,
+          gold: prev.gold - offer.goldCost,
+          waystones: [ws, ...prev.waystones].slice(0, 32),
+          recentDrops: [
+            { id: nextUid('bmp'), timestamp: Date.now(), text: `Purchased T${ws.tier} ${ws.name} Map`, rarity: 'waystone' as const },
+            ...prev.recentDrops,
+          ].slice(0, 12),
+        };
+      }
+      return prev;
+    });
   }, []);
 
   const handleRollWaystone = useCallback((wsId: string, orb: 'transmute' | 'alchemy' | 'chaos' | 'corruption') => {
@@ -1418,6 +1831,8 @@ export default function App() {
     if (activeCoop) {
       coopClientRef.current?.changeZone(launchedRun);
     }
+    setTownReturnRun(null);
+    setActiveTownModal(null);
     setActiveDrawer(null);
   }, []);
 
@@ -1469,6 +1884,8 @@ export default function App() {
     if (activeCoop) {
       coopClientRef.current?.changeZone(pinRun);
     }
+    setTownReturnRun(null);
+    setActiveTownModal(null);
     setActiveDrawer(null);
   }, []);
 
@@ -1533,6 +1950,10 @@ export default function App() {
         localClientId={localClientId}
         chatMessages={chatMessages}
         onSendChat={handleSendChat}
+        onTownPortal={handleTownPortal}
+        onReturnFromTown={handleReturnFromTown}
+        canReturnFromTown={Boolean(townReturnRun)}
+        onOpenStash={handleOpenStash}
       />
 
       {/* POEXILE-STYLE GOTHIC OVERLAY PANELS (Press P / K / I / C / M or click HUD dock) */}
@@ -1541,6 +1962,8 @@ export default function App() {
           className={`fixed z-30 top-3 bottom-[112px] bg-[#110F17]/96 border border-[#3B334D] rounded-lg shadow-2xl flex flex-col overflow-hidden ${
             activeDrawer === 'passives'
               ? 'left-4 right-4'
+              : activeDrawer === 'gear'
+              ? 'right-4 w-[min(600px,94vw)]'
               : 'right-4 w-[min(780px,92vw)]'
           }`}
         >
@@ -1591,7 +2014,11 @@ export default function App() {
               <GearSlatesPanel
                 state={state}
                 build={build}
-                onEquipItem={handleEquipItem}
+                flasks={hud.flasks}
+                isInSafeHub={Boolean(state.activeRun.isTown)}
+                onUpdateGearBundle={handleUpdateGearBundle}
+                onOpenStash={handleOpenStash}
+                onOpenTownPortal={handleTownPortal}
                 onSalvageItem={handleSalvageItem}
                 onSalvageFiltered={handleSalvageFiltered}
                 onSendToForge={handleSendToForge}
@@ -1615,7 +2042,10 @@ export default function App() {
             {activeDrawer === 'atlas' && (
               <AtlasPanel
                 state={state}
+                initialTab={atlasInitialTab}
                 onEnterCampaignZone={handleEnterCampaignZone}
+                onEnterTown={(act) => handleEnterTown(act, false)}
+                onEnterHideout={() => handleEnterHideout(false)}
                 onRollWaystone={handleRollWaystone}
                 onOpenWaystonePortal={handleOpenWaystonePortal}
                 onBuyStarterMap={handleBuyStarterMap}
@@ -1650,6 +2080,25 @@ export default function App() {
             )}
           </div>
         </div>
+      )}
+
+      {/* TOWN & HIDEOUT MODAL: 4-TAB SPATIAL STASH + ACT ARMORER & ARCANIST VENDORS */}
+      {activeTownModal && state.activeRun.isTown && !escapeMenuOpen && (
+        <TownModal
+          mode={activeTownModal}
+          state={state}
+          flasks={hud.flasks}
+          townAct={activeTownAct}
+          isHideout={Boolean(state.activeRun.isHideout)}
+          gearOffers={vendorStockByAct[activeTownAct]?.offers || []}
+          onClose={() => setActiveTownModal(null)}
+          onUpdateGearBundle={handleUpdateGearBundle}
+          onBuyVendorGear={handleBuyVendorGear}
+          onRefreshVendorGear={handleRefreshVendorGear}
+          onSellItemToVendor={handleSellItemToVendor}
+          onSellAllLowToVendor={handleSellAllLowToVendor}
+          onBuyArcanistOffer={handleBuyArcanistOffer}
+        />
       )}
 
       {/* ESCAPE PAUSE MENU: Resume, Settings (WASD / Mouse Toggle), Close Game */}

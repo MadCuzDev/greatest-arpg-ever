@@ -6,7 +6,14 @@ import {
   generatePassiveJewel,
   nextUid,
 } from './data/items';
-import { buildCampaignRun, CAMPAIGN_ZONES } from './data/atlas';
+import { buildCampaignRun, buildHideoutRun, buildTownRun, CAMPAIGN_TOWNS, CAMPAIGN_ZONES } from './data/atlas';
+import {
+  INVENTORY_COLS,
+  INVENTORY_ROWS,
+  normalizeGridItems,
+  STASH_COLS,
+  STASH_ROWS,
+} from './inventoryGrid';
 import { CurrencyId, GameState, OriginId, SkillId, SkillProgress } from './types';
 
 export const SAVE_STORAGE_KEY = 'ashen_reliquary_save_v1';
@@ -108,7 +115,8 @@ export function createInitialGameState(origin: OriginId = 'vanguard', started = 
       body: starterBody,
       boots: starterBoots,
     },
-    inventory: [generateDroppedItem(4, 120)],
+    inventory: normalizeGridItems([generateDroppedItem(4, 120)], INVENTORY_COLS, INVENTORY_ROWS, false),
+    stash: [],
     equippedSlates: [null, null, null, null],
     slateStash: [starterSlate],
 
@@ -170,10 +178,18 @@ export function loadSavedState(): GameState | null {
     if (!Array.isArray(parsed.completedActBosses)) parsed.completedActBosses = [];
     if (!Array.isArray(parsed.completedAtlasMaps)) parsed.completedAtlasMaps = [];
     if (!Array.isArray(parsed.bonusCompletedAtlasMaps)) parsed.bonusCompletedAtlasMaps = [];
+    if (!Array.isArray(parsed.stash)) parsed.stash = [];
+    parsed.inventory = normalizeGridItems(parsed.inventory || [], INVENTORY_COLS, INVENTORY_ROWS, false);
+    parsed.stash = normalizeGridItems(parsed.stash || [], STASH_COLS, STASH_ROWS, true);
     if (parsed.unlockedCampaignIndex >= CAMPAIGN_ZONES.length) {
       parsed.unlockedCampaignIndex = CAMPAIGN_ZONES.length - 1;
     }
-    if (parsed.activeRun?.mode === 'campaign') {
+    if (parsed.activeRun?.isHideout) {
+      parsed.activeRun = buildHideoutRun();
+    } else if (parsed.activeRun?.isTown) {
+      const townDef = CAMPAIGN_TOWNS.find((t) => t.id === parsed.activeRun.zoneId || t.act === parsed.activeRun.townAct);
+      parsed.activeRun = buildTownRun(townDef ? townDef.act : 1);
+    } else if (parsed.activeRun?.mode === 'campaign') {
       const zoneDef = CAMPAIGN_ZONES.find((z) => z.id === parsed.activeRun.zoneId);
       if (!zoneDef) {
         parsed.activeRun = buildCampaignRun(CAMPAIGN_ZONES[Math.min(parsed.unlockedCampaignIndex, CAMPAIGN_ZONES.length - 1)]);

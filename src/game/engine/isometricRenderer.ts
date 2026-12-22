@@ -110,7 +110,10 @@ export class IsometricThreeRenderer {
   private clickRingMesh: THREE.Mesh;
 
   // Pooled 3D VFX
-  private projMeshes: THREE.Mesh[] = [];
+  private projGeo!: THREE.ConeGeometry;
+  private projMat!: THREE.MeshBasicMaterial;
+  private projInstanced!: THREE.InstancedMesh;
+  private projCapacity = 256;
   private slashMeshes: THREE.Mesh[] = [];
   private waveMeshes: THREE.Mesh[] = [];
   private pillarMeshes: THREE.Mesh[] = [];
@@ -258,18 +261,14 @@ export class IsometricThreeRenderer {
   }
 
   private initVfxPools() {
-    // Projectiles (up to 72)
-    const projGeo = new THREE.ConeGeometry(0.18, 1.05, 5);
-    projGeo.rotateX(Math.PI / 2);
-    for (let i = 0; i < 72; i++) {
-      const m = new THREE.Mesh(
-        projGeo,
-        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
-      );
-      m.visible = false;
-      this.vfxGroup.add(m);
-      this.projMeshes.push(m);
-    }
+    // Dynamic InstancedMesh for Projectiles (auto-grows with zero hard cap!)
+    this.projGeo = new THREE.ConeGeometry(0.18, 1.05, 5);
+    this.projGeo.rotateX(Math.PI / 2);
+    this.projMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.projInstanced = new THREE.InstancedMesh(this.projGeo, this.projMat, this.projCapacity);
+    this.projInstanced.frustumCulled = false;
+    this.projInstanced.count = 0;
+    this.vfxGroup.add(this.projInstanced);
 
     // Slash Arcs (up to 16)
     const slashGeo = new THREE.RingGeometry(0.42, 1.0, 24, 1, -1.25, 2.5);
@@ -481,22 +480,53 @@ export class IsometricThreeRenderer {
       this.envGroup.add(strip);
     }
 
-    // 3. Northern Boss Sanctum Ritual Circle
-    const sanctumZ = to3DZ(250);
-    const sigil = new THREE.Mesh(
-      new THREE.RingGeometry(4.8, 5.2, 40),
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(theme.goldInlayHex),
-        transparent: true,
-        opacity: 0.42,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    sigil.rotation.x = -Math.PI / 2;
-    sigil.position.set(0, 0.022, sanctumZ);
-    this.sanctumSigilMesh = sigil;
-    this.envGroup.add(sigil);
+    // 3. Sanctuary Courtyard Ring (Town / Hideout) OR Northern Boss Ritual Circle (Combat Zones)
+    if (snap.isTown) {
+      const outerCourtyard = new THREE.Mesh(
+        new THREE.RingGeometry(7.2, 7.65, 48),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(theme.goldInlayHex),
+          transparent: true,
+          opacity: 0.52,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      outerCourtyard.rotation.x = -Math.PI / 2;
+      outerCourtyard.position.set(0, 0.022, 0);
+      this.sanctumSigilMesh = outerCourtyard;
+      this.envGroup.add(outerCourtyard);
+
+      const innerCourtyard = new THREE.Mesh(
+        new THREE.RingGeometry(2.8, 3.1, 36),
+        new THREE.MeshBasicMaterial({
+          color: snap.isHideout ? 0xc084fc : 0x38bdf8,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      innerCourtyard.rotation.x = -Math.PI / 2;
+      innerCourtyard.position.set(0, 0.024, 0);
+      this.envGroup.add(innerCourtyard);
+    } else {
+      const sanctumZ = to3DZ(250);
+      const sigil = new THREE.Mesh(
+        new THREE.RingGeometry(4.8, 5.2, 40),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(theme.goldInlayHex),
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      sigil.rotation.x = -Math.PI / 2;
+      sigil.position.set(0, 0.022, sanctumZ);
+      this.sanctumSigilMesh = sigil;
+      this.envGroup.add(sigil);
+    }
 
     // 4. Perimeter Gothic Cathedral Walls & Battlements
     const stoneMat = new THREE.MeshStandardMaterial({
@@ -686,7 +716,7 @@ export class IsometricThreeRenderer {
       this.clickRingMesh.visible = false;
     }
 
-    // 4. Interactables (Chests & Shrines)
+    // 4. Interactables (Chests, Shrines & Reusable Town/Hideout Stations)
     for (const inter of snap.interactables) {
       const rig = this.interactableRigs.get(inter.id);
       if (!rig) continue;
@@ -694,6 +724,20 @@ export class IsometricThreeRenderer {
         rig.lidOrCrystal.rotation.x = inter.used ? -1.45 : 0;
         rig.glowMat.emissiveIntensity = inter.used ? 0.08 : 0.75 + Math.sin(snap.time * 4) * 0.2;
         rig.ringMesh.visible = !inter.used;
+      } else if (inter.kind === 'town_stash') {
+        rig.glowMat.emissiveIntensity = 0.75 + Math.sin(snap.time * 3.2) * 0.22;
+        rig.ringMesh.visible = true;
+      } else if (inter.kind === 'town_waypoint' || inter.kind === 'town_map_device') {
+        rig.lidOrCrystal.rotation.y = snap.time * (inter.kind === 'town_map_device' ? 1.15 : 1.5);
+        rig.lidOrCrystal.position.y = (inter.kind === 'town_map_device' ? 1.55 : 1.45) + Math.sin(snap.time * 2.5 + inter.id) * 0.1;
+        rig.ringMesh.visible = true;
+      } else if (inter.kind === 'town_vendor_gear' || inter.kind === 'town_vendor_gems') {
+        rig.lidOrCrystal.position.y = Math.sin(snap.time * 2.2 + inter.id) * 0.04;
+        rig.ringMesh.visible = true;
+      } else if (inter.kind === 'town_forge' || inter.kind === 'town_noticeboard') {
+        rig.lidOrCrystal.rotation.y = snap.time * 1.4;
+        rig.lidOrCrystal.position.y = (inter.kind === 'town_noticeboard' ? 2.08 : 1.45) + Math.sin(snap.time * 3 + inter.id) * 0.1;
+        rig.ringMesh.visible = true;
       } else {
         rig.lidOrCrystal.visible = !inter.used;
         rig.ringMesh.visible = !inter.used;
@@ -840,21 +884,34 @@ export class IsometricThreeRenderer {
   }
 
   private syncVfxPools(snap: IsometricWorldSnapshot) {
-    // Projectiles
-    for (let i = 0; i < this.projMeshes.length; i++) {
-      const mesh = this.projMeshes[i];
+    // Projectiles (unlimited via dynamically-growing GPU InstancedMesh)
+    const projCount = snap.projectiles.length;
+    if (projCount > this.projCapacity) {
+      let nextCap = this.projCapacity;
+      while (nextCap < projCount) nextCap *= 2;
+      this.vfxGroup.remove(this.projInstanced);
+      this.projInstanced.dispose();
+      this.projCapacity = nextCap;
+      this.projInstanced = new THREE.InstancedMesh(this.projGeo, this.projMat, this.projCapacity);
+      this.projInstanced.frustumCulled = false;
+      this.vfxGroup.add(this.projInstanced);
+    }
+    this.projInstanced.count = projCount;
+    for (let i = 0; i < projCount; i++) {
       const p = snap.projectiles[i];
-      if (!p) {
-        mesh.visible = false;
-        continue;
-      }
-      mesh.visible = true;
-      mesh.position.set(to3DX(p.x), 1.1, to3DZ(p.y));
+      _dummy.position.set(to3DX(p.x), 1.1, to3DZ(p.y));
       const ang = Math.atan2(p.vy, p.vx);
-      mesh.rotation.set(0, Math.PI / 2 - ang, p.shape === 'dagger' ? p.spinAngle : 0);
+      _dummy.rotation.set(0, Math.PI / 2 - ang, p.shape === 'dagger' ? p.spinAngle : 0);
       const s = p.shape === 'orb' || p.shape === 'enemy_bolt' ? 1.25 : p.shape === 'spear' ? 1.4 : 1.0;
-      mesh.scale.set(s, s, p.shape === 'orb' || p.shape === 'enemy_bolt' ? 0.55 : s * 1.25);
-      (mesh.material as THREE.MeshBasicMaterial).color.set(p.color);
+      _dummy.scale.set(s, s, p.shape === 'orb' || p.shape === 'enemy_bolt' ? 0.55 : s * 1.25);
+      _dummy.updateMatrix();
+      this.projInstanced.setMatrixAt(i, _dummy.matrix);
+      _color.set(p.color);
+      this.projInstanced.setColorAt(i, _color);
+    }
+    if (projCount > 0) {
+      this.projInstanced.instanceMatrix.needsUpdate = true;
+      if (this.projInstanced.instanceColor) this.projInstanced.instanceColor.needsUpdate = true;
     }
 
     // Slash Arcs
@@ -1080,18 +1137,22 @@ export class IsometricThreeRenderer {
       const ry = sp.y - th / 2;
 
       const borderCol =
-        inter.kind === 'chest'
+        inter.kind === 'chest' || inter.kind === 'town_stash'
           ? '#D4A853'
-          : inter.kind === 'shrine_frenzy'
+          : inter.kind === 'shrine_frenzy' || inter.kind === 'town_forge'
           ? '#F97316'
-          : inter.kind === 'shrine_greed'
+          : inter.kind === 'shrine_greed' || inter.kind === 'town_vendor_gear'
           ? '#FBBF24'
+          : inter.kind === 'town_waypoint' || inter.kind === 'town_noticeboard'
+          ? '#38BDF8'
+          : inter.kind === 'town_vendor_gems' || inter.kind === 'town_map_device'
+          ? '#C084FC'
           : '#34D399';
 
-      ctx.fillStyle = 'rgba(13, 11, 18, 0.9)';
+      ctx.fillStyle = inter.reusable ? 'rgba(13, 11, 20, 0.94)' : 'rgba(13, 11, 18, 0.9)';
       ctx.fillRect(rx, ry, tw, th);
       ctx.strokeStyle = borderCol;
-      ctx.lineWidth = 1.25;
+      ctx.lineWidth = inter.reusable ? 1.5 : 1.25;
       ctx.strokeRect(rx, ry, tw, th);
       ctx.fillStyle = borderCol;
       ctx.fillText(inter.label, sp.x, sp.y + 4);
@@ -1185,11 +1246,22 @@ export class IsometricThreeRenderer {
       ctx.fillRect(mx + p.x * sx - 1.5, my + p.y * sy - 1.5, 3, 3);
     }
 
-    // Unused Chests / Shrines
+    // Unused Chests / Shrines / Town Stations
     for (const inter of snap.interactables) {
       if (inter.used) continue;
-      ctx.fillStyle = inter.kind === 'chest' ? '#D4A853' : '#34D399';
-      ctx.fillRect(mx + inter.x * sx - 2, my + inter.y * sy - 2, 4, 4);
+      ctx.fillStyle =
+        inter.kind === 'chest' || inter.kind === 'town_stash'
+          ? '#D4A853'
+          : inter.kind === 'town_waypoint' || inter.kind === 'town_noticeboard'
+          ? '#38BDF8'
+          : inter.kind === 'town_map_device' || inter.kind === 'town_vendor_gems'
+          ? '#C084FC'
+          : inter.kind === 'town_vendor_gear'
+          ? '#FBBF24'
+          : inter.kind === 'town_forge'
+          ? '#F97316'
+          : '#34D399';
+      ctx.fillRect(mx + inter.x * sx - 2.5, my + inter.y * sy - 2.5, 5, 5);
     }
 
     // Monsters
@@ -1232,6 +1304,9 @@ export class IsometricThreeRenderer {
   }
 
   dispose() {
+    this.projInstanced?.dispose();
+    this.projGeo?.dispose();
+    this.projMat?.dispose();
     this.shadowTex.dispose();
     this.shadowMat.dispose();
     this.renderer.dispose();

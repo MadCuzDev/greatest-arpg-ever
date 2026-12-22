@@ -194,6 +194,11 @@ function sanitizeRun(raw: ActiveRunTarget): ActiveRunTarget {
     extraMonsterProj: clamp(Number(raw.extraMonsterProj || 0), 0, 6),
     twinBoss: Boolean(raw.twinBoss),
   };
+  if (raw.isTown) cleaned.isTown = true;
+  if (raw.isHideout) cleaned.isHideout = true;
+  if (raw.townAct === 1 || raw.townAct === 2 || raw.townAct === 3 || raw.townAct === 4) {
+    cleaned.townAct = raw.townAct;
+  }
   if (raw.zoneId) cleaned.zoneId = raw.zoneId.slice(0, 64);
   if (raw.nextZoneId) cleaned.nextZoneId = raw.nextZoneId.slice(0, 64);
   if (raw.nextZoneLabel) cleaned.nextZoneLabel = raw.nextZoneLabel.slice(0, 80);
@@ -1145,7 +1150,7 @@ export class FirestoreCoopSession {
       targetY: Math.round(cast.targetY),
       element: cast.element,
       aoeMult: Number(clamp(cast.aoeMult, 0.4, 4).toFixed(2)),
-      projCount: clamp(Math.round(cast.projCount), 1, 12),
+      projCount: Math.max(1, Math.round(cast.projCount)),
       chains: clamp(Math.round(cast.chains), 0, 8),
       pierce: clamp(Math.round(cast.pierce), 0, 8),
     };
@@ -1712,6 +1717,8 @@ export class FirestoreCoopSession {
     this.hostSpawnTimer = 0.5;
     this.hostRecentEvents = [];
 
+    if (run.isTown) return;
+
     const initialCount = 6 + Math.min(4, this.members.size * 2);
     for (let i = 0; i < initialCount; i++) {
       this.spawnMonsterOnHost(false);
@@ -2002,7 +2009,7 @@ export class FirestoreCoopSession {
         10 + Math.min(6, this.members.size * 2) + Math.floor(this.currentRun.packSize / 30)
       );
 
-      if (!this.hostBossSpawnedThisRun && !this.hostExitPortalOpen) {
+      if (!this.currentRun.isTown && !this.hostBossSpawnedThisRun && !this.hostExitPortalOpen) {
         this.hostSpawnTimer -= dt;
         if (this.hostSpawnTimer <= 0 && this.hostMonsters.size < maxMobs) {
           this.spawnMonsterOnHost(false);

@@ -39,10 +39,13 @@ export type EquipSlot =
   | 'offhand'
   | 'helm'
   | 'body'
+  | 'belt'
   | 'gloves'
   | 'boots'
   | 'amulet'
   | 'ring';
+
+export type EquipSlotKey = EquipSlot | 'ring2';
 
 export type ItemRarity = 'normal' | 'magic' | 'rare' | 'exalted' | 'unique' | 'legendary';
 
@@ -126,6 +129,7 @@ export type StatKey =
   | 'castOnCritEnabled'
   | 'doubleCastChance'
   | 'novaRingCast'
+  | 'randomProjectileDirections'
   | 'crimsonShatter';
 
 export type StatBag = Partial<Record<StatKey, number>>;
@@ -237,6 +241,9 @@ export interface GearItem {
   legendaryPotential?: number; // 0..4 on uniques
   slammedFromName?: string;
   socketLinks?: number; // visual/bonus on weapon/body
+  gridX?: number;
+  gridY?: number;
+  stashTab?: number;
 }
 
 export interface DivinitySlate {
@@ -336,6 +343,30 @@ export interface CampaignZoneDef {
   description: string;
 }
 
+export type TownStationKind =
+  | 'town_waypoint'
+  | 'town_stash'
+  | 'town_vendor_gear'
+  | 'town_vendor_gems'
+  | 'town_forge'
+  | 'town_noticeboard'
+  | 'town_map_device';
+
+export interface ActTownDef {
+  id: string;
+  act: 1 | 2 | 3 | 4;
+  name: string;
+  subtitle: string;
+  biome: 'cathedral' | 'ossuary' | 'foundry' | 'sanctum' | 'voidspire';
+  gearVendorName: string;
+  gearVendorTitle: string;
+  gemVendorName: string;
+  gemVendorTitle: string;
+  areaLevel: number;
+  accentColor: string;
+  greeting: string;
+}
+
 export interface LootFilterConfig {
   autoSalvageNormal: boolean;
   autoSalvageMagic: boolean;
@@ -379,6 +410,7 @@ export interface CompiledSkillStats {
   lifeLeechPct: number;
   doubleCastChance: number;
   novaRingCast: boolean;
+  randomProjectileDirections: boolean;
   castOnCritEnabled: boolean;
   crimsonShatter: boolean;
   color: string;
@@ -412,6 +444,9 @@ export interface BuildSnapshot {
 
 export interface ActiveRunTarget {
   mode: 'campaign' | 'atlas' | 'pinnacle';
+  isTown?: boolean;
+  isHideout?: boolean;
+  townAct?: 1 | 2 | 3 | 4;
   zoneId?: string;
   nextZoneId?: string;
   nextZoneLabel?: string;
@@ -476,6 +511,8 @@ export interface CombatHudSnapshot {
   groundLootCount: number;
   autoPilot: boolean;
   movementMode: MovementMode;
+  isTown?: boolean;
+  isHideout?: boolean;
 }
 
 export interface DropLogEntry {
@@ -502,8 +539,9 @@ export interface GameState {
   skillProgress: Record<SkillId, SkillProgress>;
   unlockedSupports: SupportGemId[];
 
-  equipment: Partial<Record<EquipSlot, GearItem>>;
+  equipment: Partial<Record<EquipSlotKey, GearItem>>;
   inventory: GearItem[];
+  stash: GearItem[];
   equippedSlates: (DivinitySlate | null)[]; // 4 pedestal slots
   slateStash: DivinitySlate[];
 

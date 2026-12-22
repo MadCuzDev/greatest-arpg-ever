@@ -223,7 +223,7 @@ export function compileBuild(state: GameState): BuildSnapshot {
     const explodeOnDeathPct = Math.min(60, Math.max(0, Math.round(localStats.explodeOnDeathPct || 0)));
 
     const echoMult = 1 + doubleCastChance / 100;
-    const projEffMult = projectiles > 1 ? 1 + Math.min(1.6, (projectiles - 1) * 0.22) : 1;
+    const projEffMult = projectiles > 1 ? 1 + (projectiles - 1) * 0.22 : 1;
     const avgHit = Math.round(avgBaseHit * critFactor);
     const dps = Math.round(avgHit * castsPerSec * echoMult * projEffMult);
 
@@ -263,6 +263,7 @@ export function compileBuild(state: GameState): BuildSnapshot {
       lifeLeechPct: Number((localStats.lifeLeechPct || 0).toFixed(1)),
       doubleCastChance,
       novaRingCast: (localStats.novaRingCast || 0) > 0,
+      randomProjectileDirections: (localStats.randomProjectileDirections || 0) > 0,
       castOnCritEnabled: (localStats.castOnCritEnabled || 0) > 0,
       crimsonShatter: (localStats.crimsonShatter || 0) > 0,
       color,
