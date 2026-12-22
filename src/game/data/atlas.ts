@@ -214,7 +214,7 @@ export const EXILE_HIDEOUT: ActTownDef = {
   gemVendorTitle: 'Maps, Orbs & Relics',
   areaLevel: 68,
   accentColor: '#D4A853',
-  greeting: 'Welcome home, Exile. Your Map Device, Stash, and Reliquary Forge stand ready.',
+  greeting: 'Welcome home, Exile. Your Map Device, Stash, and Forge stand ready.',
 };
 
 export function buildHideoutRun(returnTarget?: ActiveRunTarget | null): ActiveRunTarget {

@@ -296,7 +296,7 @@ export const TownModal: React.FC<TownModalProps> = ({
             <div className="flex items-center gap-2.5">
               <Archive className="w-4 h-4 text-[#D4A853]" />
               <h2 className="font-display text-sm font-bold text-[#F5E6C8]">
-                Reliquary Stash · {hubDef.name}
+                Stash · {hubDef.name}
               </h2>
               <span className="text-[11px] font-mono text-[#9E9589]">
                 Ctrl+Click transfer · Right-Click or Double-Click tab to rename

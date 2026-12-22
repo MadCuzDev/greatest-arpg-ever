@@ -71,7 +71,7 @@ export const ForgeSanctumPanel: React.FC<ForgeSanctumPanelProps> = ({
               mode === 'forge' ? 'bg-[#252032] text-[#F5E6C8]' : 'text-[#9E9589] hover:text-[#EDE7DA]'
             }`}
           >
-            Reliquary Forge (Orbs & FP)
+            Forge (Orbs & FP)
           </button>
           <button
             onClick={() => setMode('sanctum')}

@@ -215,7 +215,7 @@ export const AtlasPanel: React.FC<AtlasPanelProps> = ({
                       </div>
                       <p className="text-xs text-[#A8A095] mt-0.5">{town.subtitle}</p>
                       <div className="text-[11px] font-mono text-[#B7AFA2] mt-1">
-                        Reliquary Stash · {town.gearVendorName} (Armorer) · {town.gemVendorName} (Arcanist) · Forge · Noticeboard
+                        Stash · {town.gearVendorName} (Armorer) · {town.gemVendorName} (Arcanist) · Forge · Noticeboard
                       </div>
                     </div>
                   </div>
@@ -359,7 +359,7 @@ export const AtlasPanel: React.FC<AtlasPanelProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-[#A8A095] mt-0.5">
-                      Your private mapping sanctuary with central 3D Map Device, 4-Tab Reliquary Stash, Kirac &amp; Helena Vendors, and Reliquary Forge.
+                      Your private mapping sanctuary with central 3D Map Device, 4-Tab Stash, Kirac &amp; Helena Vendors, and Forge.
                     </p>
                   </div>
                 </div>

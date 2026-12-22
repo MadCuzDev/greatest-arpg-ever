@@ -1914,7 +1914,7 @@ export default function App() {
     skills: 'Skills, Support Gems & Specialization Trees [K]',
     passives: 'Shared Passive Web & Abyssal Jewels [P]',
     gear: 'Equipment, Inventory Grid & Divinity Slates [I]',
-    forge: 'Reliquary Forge & Eternity Sanctum',
+    forge: 'Forge & Eternity Sanctum',
     atlas: 'Campaign World Map (Acts 1–4) & Atlas Map Device [M]',
     coop: 'Online Co-op Party, Live Lobby & Cloud Saves [O]',
   };
