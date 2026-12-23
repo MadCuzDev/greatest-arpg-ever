@@ -19,7 +19,8 @@ import {
 export type HeldItemOrigin =
   | { kind: 'inventory'; x: number; y: number }
   | { kind: 'stash'; x: number; y: number; tab: number }
-  | { kind: 'equipment'; slotKey: EquipSlotKey };
+  | { kind: 'equipment'; slotKey: EquipSlotKey }
+  | { kind: 'vendor_offer'; x: number; y: number };
 
 export interface HeldCursorItem {
   item: GearItem;
@@ -222,12 +223,23 @@ export const PaperDollEquipment: React.FC<PaperDollEquipmentProps> = ({
   );
 };
 
+// Subtle etched obsidian gothic rosette cell tile matching Path of Exile inventory/vendor grids
+export const POE_ROSETTE_TILE_BG = `url("data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 38 38">
+    <rect x="0.5" y="0.5" width="37" height="37" fill="#09070B" stroke="#2D241C" stroke-width="1"/>
+    <circle cx="19" cy="19" r="9.5" fill="none" stroke="#1E1813" stroke-width="1"/>
+    <circle cx="19" cy="19" r="4" fill="none" stroke="#1A1511" stroke-width="1"/>
+    <path d="M19 6 L19 10 M19 28 L19 32 M6 19 L10 19 M28 19 L32 19 M10 10 L13 13 M25 25 L28 28 M28 10 L25 13 M13 25 L10 28" stroke="#1B1611" stroke-width="1"/>
+  </svg>`
+)}")`;
+
 interface SpatialItemGridProps {
   items: GearItem[];
   cols: number;
   rows: number;
   cellSize: number;
   stashTab?: number;
+  ornateGrid?: boolean;
   held: HeldCursorItem | null;
   onCellClick: (gx: number, gy: number, e: React.MouseEvent) => void;
   onItemClick: (item: GearItem, e: React.MouseEvent) => void;
@@ -241,6 +253,7 @@ export const SpatialItemGrid: React.FC<SpatialItemGridProps> = ({
   rows,
   cellSize,
   stashTab,
+  ornateGrid = false,
   held,
   onCellClick,
   onItemClick,
@@ -272,7 +285,9 @@ export const SpatialItemGrid: React.FC<SpatialItemGridProps> = ({
 
   return (
     <div
-      className="relative bg-[#07060A] border border-[#5B4D38] rounded-xs select-none overflow-hidden shadow-inner mx-auto"
+      className={`relative bg-[#07060A] border ${
+        ornateGrid ? 'border-[#544028]' : 'border-[#5B4D38]'
+      } rounded-xs select-none overflow-hidden shadow-inner mx-auto`}
       style={{ width: widthPx, height: heightPx }}
       onMouseLeave={() => {
         setHoverCell(null);
@@ -303,11 +318,18 @@ export const SpatialItemGrid: React.FC<SpatialItemGridProps> = ({
       {/* Background Etched Obsidian Grid Lines */}
       <div
         className="absolute inset-0 pointer-events-none"
-        style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(72, 62, 86, 0.42) 1px, transparent 1px), linear-gradient(to bottom, rgba(72, 62, 86, 0.42) 1px, transparent 1px)',
-          backgroundSize: `${cellSize}px ${cellSize}px`,
-        }}
+        style={
+          ornateGrid
+            ? {
+                backgroundImage: POE_ROSETTE_TILE_BG,
+                backgroundSize: `${cellSize}px ${cellSize}px`,
+              }
+            : {
+                backgroundImage:
+                  'linear-gradient(to right, rgba(72, 62, 86, 0.42) 1px, transparent 1px), linear-gradient(to bottom, rgba(72, 62, 86, 0.42) 1px, transparent 1px)',
+                backgroundSize: `${cellSize}px ${cellSize}px`,
+              }
+        }
       />
 
       {/* Placement Validity Ghost Preview */}
@@ -400,7 +422,9 @@ export const FloatingCursorAndTooltip: React.FC<{
   pointer: { x: number; y: number };
   cellSize?: number;
   tooltipHints?: string[];
-}> = ({ held, hoveredItem, pointer, cellSize = 40, tooltipHints }) => {
+  tooltipPriceBar?: { goldCost: number; canAfford: boolean };
+  customTooltip?: React.ReactNode;
+}> = ({ held, hoveredItem, pointer, cellSize = 40, tooltipHints, tooltipPriceBar, customTooltip }) => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
 
@@ -409,12 +433,21 @@ export const FloatingCursorAndTooltip: React.FC<{
 
   return (
     <>
-      {hoveredItem && !held && (
+      {!held && customTooltip && (
         <div
           className="fixed z-[90] pointer-events-none"
           style={{ left: tooltipLeft, top: tooltipTop }}
         >
-          <PoeItemTooltip item={hoveredItem} hintLines={tooltipHints} />
+          {customTooltip}
+        </div>
+      )}
+
+      {!held && !customTooltip && hoveredItem && (
+        <div
+          className="fixed z-[90] pointer-events-none"
+          style={{ left: tooltipLeft, top: tooltipTop }}
+        >
+          <PoeItemTooltip item={hoveredItem} hintLines={tooltipHints} priceBar={tooltipPriceBar} />
         </div>
       )}
 

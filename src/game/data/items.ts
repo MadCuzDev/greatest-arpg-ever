@@ -553,7 +553,8 @@ export function generateDroppedItem(
   iirBonusPct: number,
   exaltedBonusPct = 0,
   uniqueLpBonusPct = 0,
-  forcePinnacle = false
+  forcePinnacle = false,
+  forcedSlot?: EquipSlot
 ): GearItem {
   const iirMult = 1 + iirBonusPct / 100;
   const roll = Math.random();
@@ -564,39 +565,43 @@ export function generateDroppedItem(
     const eligible = UNIQUE_ITEMS.filter(
       (u) =>
         !u.actBossVariant &&
+        (!forcedSlot || u.slot === forcedSlot) &&
         (forcePinnacle ? u.pinnacleOnly || u.minLevel <= areaLevel + 8 : !u.pinnacleOnly && u.minLevel <= areaLevel + 5)
     );
-    const uDef = eligible.length > 0 ? pick(eligible) : UNIQUE_ITEMS[0];
+    if (eligible.length > 0 || !forcedSlot) {
+      const uDef = eligible.length > 0 ? pick(eligible) : UNIQUE_ITEMS[0];
 
-    // Roll Legendary Potential (0..4 LP) — scales with areaLevel and Atlas bonuses!
-    const lpRoll = Math.random() * (1 + uniqueLpBonusPct / 100);
-    let lp = 0;
-    if (areaLevel >= 6) {
-      if (lpRoll > 0.96 && areaLevel >= 20) lp = 4;
-      else if (lpRoll > 0.85 && areaLevel >= 15) lp = 3;
-      else if (lpRoll > 0.62 && areaLevel >= 10) lp = 2;
-      else if (lpRoll > 0.28) lp = 1;
+      // Roll Legendary Potential (0..4 LP) — scales with areaLevel and Atlas bonuses!
+      const lpRoll = Math.random() * (1 + uniqueLpBonusPct / 100);
+      let lp = 0;
+      if (areaLevel >= 6) {
+        if (lpRoll > 0.96 && areaLevel >= 20) lp = 4;
+        else if (lpRoll > 0.85 && areaLevel >= 15) lp = 3;
+        else if (lpRoll > 0.62 && areaLevel >= 10) lp = 2;
+        else if (lpRoll > 0.28) lp = 1;
+      }
+
+      return {
+        id: nextUid('unq'),
+        name: uDef.name,
+        baseName: uDef.baseName,
+        slot: uDef.slot,
+        itemLevel: areaLevel,
+        rarity: 'unique',
+        forgingPotential: 0,
+        maxForgingPotential: 0,
+        implicit: uDef.implicit,
+        affixes: [],
+        uniqueId: uDef.id,
+        uniqueEffectLabel: uDef.uniqueEffectLabel,
+        uniqueEffectStats: uDef.uniqueEffectStats,
+        legendaryPotential: lp,
+      };
     }
-
-    return {
-      id: nextUid('unq'),
-      name: uDef.name,
-      baseName: uDef.baseName,
-      slot: uDef.slot,
-      itemLevel: areaLevel,
-      rarity: 'unique',
-      forgingPotential: 0,
-      maxForgingPotential: 0,
-      implicit: uDef.implicit,
-      affixes: [],
-      uniqueId: uDef.id,
-      uniqueEffectLabel: uDef.uniqueEffectLabel,
-      uniqueEffectStats: uDef.uniqueEffectStats,
-      legendaryPotential: lp,
-    };
   }
 
-  const base = pick(ITEM_BASES);
+  const slotBases = forcedSlot ? ITEM_BASES.filter((b) => b.slot === forcedSlot) : ITEM_BASES;
+  const base = pick(slotBases.length > 0 ? slotBases : ITEM_BASES);
 
   // Exalted drop check (T6/T7 drop-only affix — Last Epoch style!)
   const exaltedChance = areaLevel >= 8 ? Math.min(0.32, (0.065 + exaltedBonusPct / 400) * iirMult) : 0;

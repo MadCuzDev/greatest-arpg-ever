@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatAffixLine } from '../game/data/items';
-import { EquipSlot, FlaskHudState, GearItem, ItemRarity } from '../game/types';
+import { CurrencyId, EquipSlot, FlaskHudState, GearItem, ItemRarity } from '../game/types';
 
 export function rarityTextClass(r: ItemRarity): string {
   switch (r) {
@@ -269,12 +269,190 @@ export const FlaskArtworkSvg: React.FC<{ flask: FlaskHudState; className?: strin
 };
 
 /**
+ * Hand-crafted gothic SVG artwork for Gold Coins, Currency Orbs, Jewels, Slates, and Atlas Maps.
+ */
+export const CurrencyArtworkSvg: React.FC<{
+  kind: 'gold' | 'jewel' | 'slate' | 'map' | CurrencyId;
+  color?: string;
+  className?: string;
+}> = ({ kind, color = '#D4A853', className = 'w-full h-full' }) => {
+  if (kind === 'gold') {
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <ellipse cx="20" cy="33" rx="11" ry="5" fill="#92621A" stroke="#FDE68A" strokeWidth="1.3" />
+        <ellipse cx="20" cy="29" rx="11" ry="5" fill="#C48F29" stroke="#FEF08A" strokeWidth="1.3" />
+        <ellipse cx="29" cy="25" rx="10" ry="4.5" fill="#A6741D" stroke="#FDE68A" strokeWidth="1.3" />
+        <ellipse cx="29" cy="21" rx="10" ry="4.5" fill="#EAB308" stroke="#FEF9C3" strokeWidth="1.4" />
+        <ellipse cx="19" cy="20" rx="9.5" ry="4.5" fill="#D99E26" stroke="#FEF08A" strokeWidth="1.4" />
+        <circle cx="19" cy="20" r="2.2" fill="#FEF08A" opacity="0.85" />
+        <path d="M32 10 L33.2 13 L36 14 L33.2 15 L32 18 L30.8 15 L28 14 L30.8 13 Z" fill="#FEF9C3" />
+      </svg>
+    );
+  }
+
+  if (kind === 'jewel') {
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <polygon points="24,6 39,20 32,41 16,41 9,20" fill="#164E63" stroke="#38BDF8" strokeWidth="2" />
+        <polygon points="24,11 33,21 28,35 20,35 15,21" fill="#0EA5E9" stroke="#BAE6FD" strokeWidth="1.3" />
+        <polygon points="24,14 29,22 24,30 19,22" fill="#E0F2FE" opacity="0.85" />
+      </svg>
+    );
+  }
+
+  if (kind === 'slate') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} fill="none">
+        <rect x="10" y="8" width="44" height="48" rx="4" fill="#231636" stroke="#C084FC" strokeWidth="2.2" />
+        <rect x="15" y="13" width="34" height="38" rx="2" fill="#170E26" stroke="#7E22CE" strokeWidth="1.3" />
+        <polygon points="32,19 41,32 32,45 23,32" fill="#A855F7" stroke="#F3E8FF" strokeWidth="1.5" />
+        <circle cx="32" cy="32" r="4.5" fill="#F5E6C8" />
+        <path d="M20 20 L24 24 M44 20 L40 24 M20 44 L24 40 M44 44 L40 40" stroke="#D8B4FE" strokeWidth="1.4" />
+      </svg>
+    );
+  }
+
+  if (kind === 'map') {
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <circle cx="24" cy="24" r="16" fill="#261B12" stroke="#D4A853" strokeWidth="2" />
+        <circle cx="24" cy="24" r="11" fill="#16111D" stroke="#9E7C44" strokeWidth="1.2" strokeDasharray="3 2" />
+        <path d="M24 10 L27 21 L38 24 L27 27 L24 38 L21 27 L10 24 L21 21 Z" fill="#D4A853" stroke="#FEF08A" strokeWidth="1" />
+        <circle cx="24" cy="24" r="3" fill="#FEF08A" />
+      </svg>
+    );
+  }
+
+  if (kind === 'chaos') {
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <circle cx="24" cy="24" r="16" fill="#3B2B14" stroke="#E5B95C" strokeWidth="2" />
+        <circle cx="24" cy="24" r="12" fill="#8C672A" stroke="#FDE68A" strokeWidth="1.1" />
+        <circle cx="19" cy="21" r="2.2" fill="#1A120A" />
+        <circle cx="29" cy="21" r="2.2" fill="#1A120A" />
+        <path d="M18 29 Q24 34 30 29" stroke="#1A120A" strokeWidth="2" strokeLinecap="round" />
+        <path d="M16 14 L19 18 M32 14 L29 18 M24 10 L24 15" stroke="#FEF08A" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'exalted') {
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <circle cx="24" cy="25" r="15" fill="#4A2E07" stroke="#F59E0B" strokeWidth="2" />
+        <circle cx="24" cy="25" r="11" fill="#D97706" stroke="#FEF08A" strokeWidth="1.2" />
+        <path d="M16 14 L20 9 L24 13 L28 9 L32 14" stroke="#FEF08A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="19" cy="24" r="1.8" fill="#FEF9C3" />
+        <circle cx="29" cy="24" r="1.8" fill="#FEF9C3" />
+        <path d="M21 30 L24 32 L27 30" stroke="#FEF9C3" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'transmute' || kind === 'alteration') {
+    const primary = kind === 'transmute' ? '#3B82F6' : '#60A5FA';
+    const highlight = kind === 'transmute' ? '#BFDBFE' : '#E0F2FE';
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <circle cx="24" cy="24" r="15" fill="#12213F" stroke={primary} strokeWidth="2" />
+        <path
+          d={kind === 'transmute' ? 'M24 11 C31 15 35 23 30 33 C24 37 16 33 17 24 C18 18 22 15 24 11 Z' : 'M15 24 Q24 11 33 24 Q24 37 15 24 Z'}
+          fill={primary}
+          stroke={highlight}
+          strokeWidth="1.5"
+        />
+        <circle cx="24" cy="24" r="4" fill={highlight} opacity="0.9" />
+      </svg>
+    );
+  }
+
+  if (kind === 'upgrade_glyph') {
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <polygon points="24,6 39,24 24,42 9,24" fill="#2E1065" stroke="#C084FC" strokeWidth="2" />
+        <path d="M24 13 L31 24 L27 24 L27 34 L21 34 L21 24 L17 24 Z" fill="#D8B4FE" stroke="#FAF5FF" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+
+  if (kind === 'corruption') {
+    return (
+      <svg viewBox="0 0 48 48" className={className} fill="none">
+        <circle cx="24" cy="24" r="15" fill="#3B0A0A" stroke="#EF4444" strokeWidth="2" />
+        <path d="M16 17 L32 31 M32 17 L16 31" stroke="#FCA5A5" strokeWidth="2.4" strokeLinecap="round" />
+        <circle cx="24" cy="24" r="5" fill="#DC2626" stroke="#FECACA" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+
+  // Generic ornate orb (alchemy, divine, annul, fracture, unmaking)
+  return (
+    <svg viewBox="0 0 48 48" className={className} fill="none">
+      <circle cx="24" cy="24" r="15" fill="#1A1526" stroke={color} strokeWidth="2" />
+      <circle cx="24" cy="24" r="10.5" fill={color} fillOpacity="0.32" stroke={color} strokeWidth="1.3" />
+      <polygon points="24,13 31,24 24,35 17,24" fill={color} fillOpacity="0.85" stroke="#FEF9C3" strokeWidth="1.1" />
+      <circle cx="24" cy="24" r="3" fill="#FFFBEB" />
+    </svg>
+  );
+};
+
+/**
+ * Authentic Path of Exile Gothic Floating Currency / Vendor Offer Tooltip
+ */
+export const PoeCurrencyTooltip: React.FC<{
+  title: string;
+  subtitle?: string;
+  color?: string;
+  amountLabel?: string;
+  description: string;
+  priceBar?: { goldCost: number; canAfford: boolean };
+  hintLines?: string[];
+}> = ({ title, subtitle, color = '#D4A853', amountLabel, description, priceBar, hintLines }) => {
+  return (
+    <div className="w-[276px] bg-[#0B0910]/98 border border-[#5B4D38] rounded shadow-2xl overflow-hidden text-center pointer-events-none">
+      <div className="px-3 py-2 border-b bg-gradient-to-r from-[#241B10] via-[#3B2B16] to-[#241B10] border-[#8A6D3B]">
+        <div className="font-display text-xs font-bold leading-tight" style={{ color }}>
+          {title}
+        </div>
+        {subtitle && <div className="text-[10px] font-mono text-[#C8BEAE] mt-0.5">{subtitle}</div>}
+      </div>
+
+      {amountLabel && (
+        <div className="px-3 py-1.5 text-[11px] font-mono tabular-nums text-[#F5E6C8] border-b border-[#241F30]">
+          {amountLabel}
+        </div>
+      )}
+
+      <div className="px-3 py-2 text-[11px] text-[#C8C0B4] leading-snug">{description}</div>
+
+      {priceBar && (
+        <div className="px-3 py-1.5 bg-[#15111B] border-t border-[#3A2F22] text-[11px] font-mono font-bold tabular-nums">
+          <span className="text-[#A89E8E]">Cost: </span>
+          <span className={priceBar.canAfford ? 'text-[#FDE68A]' : 'text-[#F87171]'}>
+            {priceBar.goldCost.toLocaleString()} Gold
+          </span>
+        </div>
+      )}
+
+      {hintLines && hintLines.length > 0 && (
+        <div className="px-3 py-1.5 bg-[#120F1A] border-t border-[#241F30] text-[10px] font-mono text-[#8E859A] space-y-0.5">
+          {hintLines.map((h, i) => (
+            <div key={i}>{h}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
  * Authentic Path of Exile Gothic Floating Item Tooltip
  */
 export const PoeItemTooltip: React.FC<{
   item: GearItem;
   hintLines?: string[];
-}> = ({ item, hintLines }) => {
+  priceBar?: { goldCost: number; canAfford: boolean };
+}> = ({ item, hintLines, priceBar }) => {
   const headerBg =
     item.rarity === 'legendary'
       ? 'bg-gradient-to-r from-[#3D1D06] via-[#66310A] to-[#3D1D06] border-[#F59E0B]'
@@ -364,6 +542,15 @@ export const PoeItemTooltip: React.FC<{
       {item.corrupted && (
         <div className="py-1 text-[11px] font-display font-bold text-[#EF4444] border-t border-[#241F30]">
           Corrupted
+        </div>
+      )}
+
+      {priceBar && (
+        <div className="px-3 py-1.5 bg-[#15111B] border-t border-[#3A2F22] text-[11px] font-mono font-bold tabular-nums">
+          <span className="text-[#A89E8E]">Cost: </span>
+          <span className={priceBar.canAfford ? 'text-[#FDE68A]' : 'text-[#F87171]'}>
+            {priceBar.goldCost.toLocaleString()} Gold
+          </span>
         </div>
       )}
 

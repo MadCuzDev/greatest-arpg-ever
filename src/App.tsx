@@ -30,6 +30,7 @@ import {
 import {
   ARCANIST_VENDOR_OFFERS,
   generateVendorGearStock,
+  getVendorBatchSellOffer,
   getVendorSellQuote,
   VendorGearOffer,
 } from './game/data/townVendors';
@@ -1744,6 +1745,44 @@ export default function App() {
     });
   }, []);
 
+  const handleSellItemsToVendor = useCallback((itemIds: string[]) => {
+    if (itemIds.length === 0) return;
+    const idSet = new Set(itemIds);
+    setState((prev) => {
+      const soldItems = prev.inventory.filter((i) => idSet.has(i.id));
+      if (soldItems.length === 0) return prev;
+      const offer = getVendorBatchSellOffer(soldItems);
+      const nextCurrencies = { ...prev.currencies };
+      for (const [cid, amt] of Object.entries(offer.currencies)) {
+        if (!amt) continue;
+        const key = cid as CurrencyId;
+        nextCurrencies[key] = (nextCurrencies[key] || 0) + amt;
+      }
+      arpgAudio.playForge(soldItems.length >= 3);
+      const summaryParts = [
+        offer.totalGold > 0 ? `+${offer.totalGold.toLocaleString()}g` : null,
+        ...offer.stacks
+          .filter((s) => s.kind === 'currency')
+          .map((s) => `${s.amount}× ${s.shortLabel}`),
+      ].filter(Boolean);
+      return {
+        ...prev,
+        gold: prev.gold + offer.totalGold,
+        currencies: nextCurrencies,
+        inventory: prev.inventory.filter((i) => !idSet.has(i.id)),
+        recentDrops: [
+          {
+            id: nextUid('sell'),
+            timestamp: Date.now(),
+            text: `Sold ${soldItems.length} item${soldItems.length === 1 ? '' : 's'} (${summaryParts.join(', ')})`,
+            rarity: 'currency' as const,
+          },
+          ...prev.recentDrops,
+        ].slice(0, 12),
+      };
+    });
+  }, []);
+
   const handleBuyArcanistOffer = useCallback((offerId: string) => {
     const offer = ARCANIST_VENDOR_OFFERS.find((o) => o.id === offerId);
     if (!offer) return;
@@ -2101,6 +2140,7 @@ export default function App() {
           onRefreshVendorGear={handleRefreshVendorGear}
           onSellItemToVendor={handleSellItemToVendor}
           onSellAllLowToVendor={handleSellAllLowToVendor}
+          onSellItemsToVendor={handleSellItemsToVendor}
           onBuyArcanistOffer={handleBuyArcanistOffer}
         />
       )}

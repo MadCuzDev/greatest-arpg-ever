@@ -1,10 +1,19 @@
 import { CurrencyId, EquipSlot, GearItem } from '../types';
-import { generateDroppedItem } from './items';
+import { findFreeGridSpot } from '../inventoryGrid';
+import { CURRENCIES, generateDroppedItem } from './items';
+
+export const VENDOR_BUY_COLS = 12;
+export const VENDOR_BUY_ROWS = 10;
+export const VENDOR_SELL_COLS = 12;
+export const VENDOR_SELL_ROWS = 5;
 
 export interface VendorGearOffer {
   id: string;
   item: GearItem;
   goldCost: number;
+  page: number;
+  gridX: number;
+  gridY: number;
 }
 
 export interface VendorCurrencyOffer {
@@ -20,7 +29,36 @@ export interface VendorCurrencyOffer {
   accentColor: string;
 }
 
-const SLOTS_ORDER: EquipSlot[] = ['weapon', 'offhand', 'helm', 'body', 'belt', 'gloves', 'boots', 'amulet', 'ring'];
+const PAGE_0_SLOTS: EquipSlot[] = [
+  'weapon',
+  'weapon',
+  'weapon',
+  'offhand',
+  'offhand',
+  'body',
+  'body',
+  'helm',
+  'helm',
+  'gloves',
+  'gloves',
+  'boots',
+  'boots',
+];
+
+const PAGE_1_SLOTS: EquipSlot[] = [
+  'belt',
+  'belt',
+  'belt',
+  'amulet',
+  'amulet',
+  'ring',
+  'ring',
+  'ring',
+  'weapon',
+  'body',
+  'helm',
+  'offhand',
+];
 
 export function computeGearBuyPrice(item: GearItem): number {
   const base = 35 + item.itemLevel * 12;
@@ -42,13 +80,45 @@ export interface VendorSellQuote {
   currency?: { id: CurrencyId; amount: number; label: string };
 }
 
+export interface VendorOfferStack {
+  id: string;
+  kind: 'gold' | 'currency';
+  currencyId?: CurrencyId;
+  amount: number;
+  name: string;
+  shortLabel: string;
+  color: string;
+  description: string;
+  sourceItemIds: string[];
+}
+
+export interface VendorBatchSellOffer {
+  totalGold: number;
+  currencies: Partial<Record<CurrencyId, number>>;
+  stacks: VendorOfferStack[];
+}
+
+const OFFER_CURRENCY_ORDER: CurrencyId[] = [
+  'transmute',
+  'alteration',
+  'alchemy',
+  'chaos',
+  'upgrade_glyph',
+  'exalted',
+  'divine',
+  'annul',
+  'fracture',
+  'corruption',
+  'unmaking',
+];
+
 /**
  * Authentic Path of Exile Vendor Recipe valuation:
  * - Normal items -> Gold + Transmutation Orb
  * - Magic items -> Gold + Alteration Orb
- * - Rare items -> Gold + Alchemy / Chaos Orb
- * - Exalted items -> Gold + Chaos Orb x2 + Glyph of Upgrade
- * - Unique / Legendary -> High Gold + Chaos Orb x3
+ * - Rare items -> Gold + Chaos Orb
+ * - Exalted items -> Gold + Glyph of Ascension
+ * - Unique / Legendary -> High Gold + 2× Chaos Orb
  */
 export function getVendorSellQuote(item: GearItem): VendorSellQuote {
   const lvBonus = Math.round(item.itemLevel * 2.5);
@@ -61,7 +131,7 @@ export function getVendorSellQuote(item: GearItem): VendorSellQuote {
   if (item.rarity === 'exalted') {
     return {
       gold: 75 + lvBonus * 2,
-      currency: { id: 'upgrade_glyph', amount: 1, label: '1× Upgrade Glyph' },
+      currency: { id: 'upgrade_glyph', amount: 1, label: '1× Glyph of Ascension' },
     };
   }
   if (item.rarity === 'rare') {
@@ -82,27 +152,115 @@ export function getVendorSellQuote(item: GearItem): VendorSellQuote {
   };
 }
 
+export function getVendorBatchSellOffer(items: GearItem[]): VendorBatchSellOffer {
+  let totalGold = 0;
+  const goldSources: string[] = [];
+  const currencies: Partial<Record<CurrencyId, number>> = {};
+  const currencySources: Partial<Record<CurrencyId, string[]>> = {};
+
+  for (const item of items) {
+    const q = getVendorSellQuote(item);
+    if (q.gold > 0) {
+      totalGold += q.gold;
+      goldSources.push(item.id);
+    }
+    if (q.currency) {
+      const cid = q.currency.id;
+      currencies[cid] = (currencies[cid] || 0) + q.currency.amount;
+      if (!currencySources[cid]) currencySources[cid] = [];
+      currencySources[cid]!.push(item.id);
+    }
+  }
+
+  const stacks: VendorOfferStack[] = [];
+  if (totalGold > 0) {
+    stacks.push({
+      id: 'offer_gold',
+      kind: 'gold',
+      amount: totalGold,
+      name: 'Gold Coins',
+      shortLabel: 'Gold',
+      color: '#EAB308',
+      description: 'Town currency used to purchase gear, orbs, maps, and vendor refreshes.',
+      sourceItemIds: goldSources,
+    });
+  }
+
+  for (const cid of OFFER_CURRENCY_ORDER) {
+    const amt = currencies[cid];
+    if (!amt || amt <= 0) continue;
+    const def = CURRENCIES[cid];
+    stacks.push({
+      id: `offer_${cid}`,
+      kind: 'currency',
+      currencyId: cid,
+      amount: amt,
+      name: def.name,
+      shortLabel: def.short,
+      color: def.color,
+      description: def.description,
+      sourceItemIds: currencySources[cid] || [],
+    });
+  }
+
+  return { totalGold, currencies, stacks };
+}
+
 export function generateVendorGearStock(act: 1 | 2 | 3 | 4, playerLevel: number): VendorGearOffer[] {
   const actMinLv = act === 1 ? 3 : act === 2 ? 14 : act === 3 ? 25 : 36;
   const actMaxLv = act === 1 ? 12 : act === 2 ? 23 : act === 3 ? 34 : Math.max(46, playerLevel + 2);
   const stockLevel = Math.max(actMinLv, Math.min(actMaxLv, Math.max(actMinLv, playerLevel)));
 
   const offers: VendorGearOffer[] = [];
-  for (let i = 0; i < SLOTS_ORDER.length; i++) {
-    const slot = SLOTS_ORDER[i];
-    const rollRarityBonus = i % 3 === 0 ? 220 : 110;
-    const exaltedBonus = act >= 3 && i === 0 ? 55 : 0;
-    const item = generateDroppedItem(stockLevel, rollRarityBonus, exaltedBonus, 0, false);
-    item.slot = slot;
+  const placedByPage: Record<number, GearItem[]> = { 0: [], 1: [], 2: [] };
+
+  const placeOnPage = (preferredPage: number, item: GearItem, idxTag: string) => {
+    let page = preferredPage;
+    let spot = findFreeGridSpot(placedByPage[page], item, VENDOR_BUY_COLS, VENDOR_BUY_ROWS);
+    while (!spot && page < 2) {
+      page += 1;
+      if (!placedByPage[page]) placedByPage[page] = [];
+      spot = findFreeGridSpot(placedByPage[page], item, VENDOR_BUY_COLS, VENDOR_BUY_ROWS);
+    }
+    if (!spot) return;
+
+    const positioned: GearItem = { ...item, gridX: spot.x, gridY: spot.y };
+    placedByPage[page].push(positioned);
+    offers.push({
+      id: `vo_${act}_${idxTag}_${item.id}`,
+      item: positioned,
+      goldCost: computeGearBuyPrice(positioned),
+      page,
+      gridX: spot.x,
+      gridY: spot.y,
+    });
+  };
+
+  // Page 1: Arms & Armour
+  for (let i = 0; i < PAGE_0_SLOTS.length; i++) {
+    const slot = PAGE_0_SLOTS[i];
+    const rollRarityBonus = i % 3 === 0 ? 220 : 105;
+    const exaltedBonus = act >= 3 && i % 5 === 0 ? 55 : 0;
+    const item = generateDroppedItem(stockLevel, rollRarityBonus, exaltedBonus, 0, false, slot);
     if (item.rarity === 'normal') {
       item.rarity = 'magic';
     }
-    offers.push({
-      id: `vo_${act}_${i}_${item.id}`,
-      item,
-      goldCost: computeGearBuyPrice(item),
-    });
+    placeOnPage(0, item, `p0_${i}`);
   }
+
+  // Page 2: Accessories & Curios (belts, rings, amulets, and curated featured pieces)
+  for (let i = 0; i < PAGE_1_SLOTS.length; i++) {
+    const slot = PAGE_1_SLOTS[i];
+    const isFeatured = i >= 8;
+    const rollRarityBonus = isFeatured ? 320 : 150;
+    const exaltedBonus = isFeatured && act >= 2 ? 75 : 0;
+    const item = generateDroppedItem(stockLevel, rollRarityBonus, exaltedBonus, 0, false, slot);
+    if (item.rarity === 'normal') {
+      item.rarity = 'magic';
+    }
+    placeOnPage(1, item, `p1_${i}`);
+  }
+
   return offers;
 }
 
