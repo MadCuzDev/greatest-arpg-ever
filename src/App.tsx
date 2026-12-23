@@ -59,6 +59,7 @@ import {
   getAvailablePassivePoints,
   loadSavedState,
   persistState,
+  normalizeSkillProgress,
   SAVE_STORAGE_KEY,
   skillXpRequired,
   xpRequiredForLevel,
@@ -1385,9 +1386,15 @@ export default function App() {
       setCloudStatus('Loading cloud exile...');
       const loaded = await loadExileFromCloud(u);
       if (loaded) {
-        persistState({ ...loaded, started: true, paused: false });
-        setState({ ...loaded, started: true, paused: false });
-        setCloudStatus(`Loaded Lv ${loaded.level} Exile from Cloud`);
+        const normalized = {
+          ...loaded,
+          skillProgress: normalizeSkillProgress(loaded.skillProgress),
+          started: true,
+          paused: false,
+        };
+        persistState(normalized);
+        setState(normalized);
+        setCloudStatus(`Loaded Lv ${normalized.level} Exile from Cloud`);
       } else {
         setCloudStatus('No cloud exile found yet — click Save Cloud first.');
       }
@@ -2355,6 +2362,7 @@ export default function App() {
                   try {
                     const parsed = JSON.parse(importText) as GameState;
                     if (!parsed.origin || !parsed.skillProgress) throw new Error('Invalid save');
+                    parsed.skillProgress = normalizeSkillProgress(parsed.skillProgress);
                     persistState(parsed);
                     setState(parsed);
                     setSaveNotice('Exile save imported successfully.');

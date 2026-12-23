@@ -8,7 +8,7 @@ export interface OriginDef {
   portrait: string;
   startNodeId: string;
   starterPrimary: 'cinder_cleave' | 'sanguine_blades' | 'tempest_lance';
-  starterSecondary: 'solar_judgement' | 'gale_barrage' | 'rift_nova';
+  starterSecondary: 'solar_judgement' | 'venom_lash' | 'rift_nova';
   starterSupport: 'inc_aoe' | 'pierce' | 'chain';
   accent: string;
   baseStats: { life: number; ward: number; mana: number; armor: number; evasion: number };
@@ -36,7 +36,7 @@ export const ORIGINS: Record<OriginId, OriginDef> = {
     portrait: '/src/assets/images/origin_shadow_1797960591515.jpg',
     startNodeId: 'origin_shadow',
     starterPrimary: 'sanguine_blades',
-    starterSecondary: 'gale_barrage',
+    starterSecondary: 'venom_lash',
     starterSupport: 'pierce',
     accent: '#10B981',
     baseStats: { life: 125, ward: 35, mana: 86, armor: 30, evasion: 95 },

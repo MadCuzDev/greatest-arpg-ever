@@ -185,12 +185,44 @@ export function createInitialGameState(origin: OriginId = 'vanguard', started = 
   };
 }
 
+export function normalizeSkillProgress(
+  raw?: Partial<Record<SkillId, SkillProgress>>
+): Record<SkillId, SkillProgress> {
+  const result = {} as Record<SkillId, SkillProgress>;
+  for (const sk of ACTIVE_SKILL_LIST) {
+    const rootNode = sk.tree.find((n) => n.isStart) || sk.tree[0];
+    const existing = raw?.[sk.id];
+    if (existing && typeof existing.level === 'number') {
+      result[sk.id] = {
+        level: Math.max(1, existing.level),
+        xp: Math.max(0, existing.xp || 0),
+        allocatedNodes: {
+          [rootNode.id]: 1,
+          ...(existing.allocatedNodes || {}),
+        },
+        supports: Array.isArray(existing.supports)
+          ? [0, 1, 2, 3, 4].map((i) => existing.supports[i] ?? null)
+          : ['inc_aoe', null, null, null, null],
+      };
+    } else {
+      result[sk.id] = {
+        level: 1,
+        xp: 0,
+        allocatedNodes: { [rootNode.id]: 1 },
+        supports: [sk.tags.includes('projectile') ? 'pierce' : 'inc_aoe', null, null, null, null],
+      };
+    }
+  }
+  return result;
+}
+
 export function loadSavedState(): GameState | null {
   try {
     const raw = localStorage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as GameState;
     if (!parsed || !parsed.origin || !parsed.skillProgress) return null;
+    parsed.skillProgress = normalizeSkillProgress(parsed.skillProgress);
     if (!parsed.movementMode) parsed.movementMode = 'wasd';
     if (typeof parsed.campaignCompleted !== 'boolean') parsed.campaignCompleted = false;
     if (!Array.isArray(parsed.completedActBosses)) parsed.completedActBosses = [];

@@ -817,59 +817,131 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
             <div className="h-10 w-px bg-[#2D273A]" />
 
-            {/* Active Skill Bar (PoE-style: No cooldowns on Attacks/Spells, Mana Cost shown; Dash keeps cooldown) */}
+            {/* Active Skill Bar (PoE-style: Weapon Restrictions, Righteous Fire Toggle, Mana Cost; Dash keeps cooldown) */}
             <div className="flex items-center gap-1.5">
               {(() => {
-                const pOom = hud.mana < build.primarySkill.manaCost;
-                const sOom = hud.mana < build.secondarySkill.manaCost;
+                const pSkill = build.primarySkill;
+                const sSkill = build.secondarySkill;
+                const pOom = hud.mana < pSkill.manaCost;
+                const sOom = hud.mana < sSkill.manaCost;
+                const pRfOn = Boolean(pSkill.isToggleAura && hud.righteousFireActive);
+                const sRfOn = Boolean(sSkill.isToggleAura && hud.righteousFireActive);
                 return (
                   <>
                     <button
-                      onClick={() => onToggleDrawer('skills')}
-                      className={`relative w-12 h-12 rounded border flex flex-col items-center justify-center overflow-hidden hover:brightness-110 ${
-                        pOom
+                      onClick={() => {
+                        if (pSkill.isToggleAura && pSkill.usable && !hud.isTown) {
+                          engineRef.current?.toggleRighteousFire();
+                        } else {
+                          onToggleDrawer('skills');
+                        }
+                      }}
+                      className={`relative w-12 h-12 rounded border flex flex-col items-center justify-center overflow-hidden hover:brightness-110 transition-all ${
+                        !pSkill.usable
+                          ? 'border-[#EF4444]/85 bg-[#261116] opacity-80'
+                          : pRfOn
+                          ? 'border-[#FDE047] bg-[#2D180A] ring-1 ring-[#F97316] shadow-[0_0_12px_rgba(249,115,22,0.55)]'
+                          : pOom
                           ? 'border-[#3B82F6]/45 bg-[#121321] opacity-75'
                           : 'border-[#D4A853]/80 bg-[#1A1624]'
                       }`}
-                      title={`Primary ${build.primarySkill.isSpell ? 'Spell' : 'Attack'}: ${build.primarySkill.name} (${movementMode === 'wasd' ? 'LMB / Q' : 'Q / Click Enemy'}) · ${build.primarySkill.castsPerSec} ${build.primarySkill.isSpell ? 'CPS' : 'APS'} · ${build.primarySkill.manaCost} Mana · No Cooldown`}
+                      title={
+                        !pSkill.usable
+                          ? `Primary ${pSkill.name} — UNUSABLE: ${pSkill.unusableReason}`
+                          : pSkill.isToggleAura
+                          ? `Primary Toggle Aura: ${pSkill.name} (${movementMode === 'wasd' ? 'LMB / Q' : 'Q'} or Click to Toggle ${pRfOn ? 'OFF' : 'ON'}) · ${pSkill.rfBurnDps?.toLocaleString()} Burn DPS · +${pSkill.rfSpellDamageBonusPct}% More Spell Damage`
+                          : `Primary ${pSkill.isSpell ? 'Spell' : 'Attack'}: ${pSkill.name} (${movementMode === 'wasd' ? 'LMB / Q' : 'Q / Click Enemy'}) · ${pSkill.castsPerSec} ${pSkill.isSpell ? 'CPS' : 'APS'} · ${pSkill.manaCost} Mana · Requires: ${pSkill.requirementLabel}`
+                      }
                     >
-                      <Zap className="w-4 h-4" style={{ color: build.primarySkill.color }} />
+                      {pSkill.isToggleAura ? (
+                        <Flame className="w-4 h-4" style={{ color: pSkill.usable ? pSkill.color : '#F87171' }} />
+                      ) : (
+                        <Zap className="w-4 h-4" style={{ color: pSkill.usable ? pSkill.color : '#F87171' }} />
+                      )}
                       <span className="text-[9px] font-mono text-[#F5E6C8] mt-0.5 truncate max-w-[44px]">
-                        {build.primarySkill.name.split(' ')[0]}
+                        {pSkill.name.split(' ')[0]}
                       </span>
                       <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#D4A853]">
                         {movementMode === 'wasd' ? 'LMB' : 'Q'}
                       </span>
-                      <span
-                        className={`absolute top-0.5 right-1 text-[8px] font-mono font-bold ${
-                          pOom ? 'text-[#F87171]' : 'text-[#60A5FA]'
-                        }`}
-                      >
-                        {build.primarySkill.manaCost}
-                      </span>
+                      {!pSkill.usable ? (
+                        <span className="absolute top-0.5 right-0.5 text-[7px] font-mono font-bold text-[#FCA5A5] bg-[#7F1D1D]/90 px-0.5 rounded-xs">
+                          REQ
+                        </span>
+                      ) : pSkill.isToggleAura ? (
+                        <span
+                          className={`absolute top-0.5 right-0.5 text-[7px] font-mono font-bold px-0.5 rounded-xs ${
+                            pRfOn ? 'text-[#FEF08A] bg-[#9A3412]/90' : 'text-[#9E9589]'
+                          }`}
+                        >
+                          {pRfOn ? 'ON' : 'OFF'}
+                        </span>
+                      ) : (
+                        <span
+                          className={`absolute top-0.5 right-1 text-[8px] font-mono font-bold ${
+                            pOom ? 'text-[#F87171]' : 'text-[#60A5FA]'
+                          }`}
+                        >
+                          {pSkill.manaCost}
+                        </span>
+                      )}
                     </button>
 
                     <button
-                      onClick={() => onToggleDrawer('skills')}
-                      className={`relative w-12 h-12 rounded border flex flex-col items-center justify-center overflow-hidden hover:brightness-110 ${
-                        sOom
+                      onClick={() => {
+                        if (sSkill.isToggleAura && sSkill.usable && !hud.isTown) {
+                          engineRef.current?.toggleRighteousFire();
+                        } else {
+                          onToggleDrawer('skills');
+                        }
+                      }}
+                      className={`relative w-12 h-12 rounded border flex flex-col items-center justify-center overflow-hidden hover:brightness-110 transition-all ${
+                        !sSkill.usable
+                          ? 'border-[#EF4444]/85 bg-[#261116] opacity-80'
+                          : sRfOn
+                          ? 'border-[#FDE047] bg-[#2D180A] ring-1 ring-[#F97316] shadow-[0_0_12px_rgba(249,115,22,0.55)]'
+                          : sOom
                           ? 'border-[#3B82F6]/45 bg-[#121321] opacity-75'
                           : 'border-[#60A5FA]/75 bg-[#161926]'
                       }`}
-                      title={`Secondary ${build.secondarySkill.isSpell ? 'Spell' : 'Attack'}: ${build.secondarySkill.name} (RMB / E) · ${build.secondarySkill.castsPerSec} ${build.secondarySkill.isSpell ? 'CPS' : 'APS'} · ${build.secondarySkill.manaCost} Mana · No Cooldown`}
+                      title={
+                        !sSkill.usable
+                          ? `Secondary ${sSkill.name} — UNUSABLE: ${sSkill.unusableReason}`
+                          : sSkill.isToggleAura
+                          ? `Secondary Toggle Aura: ${sSkill.name} (RMB / E or Click to Toggle ${sRfOn ? 'OFF' : 'ON'}) · ${sSkill.rfBurnDps?.toLocaleString()} Burn DPS · +${sSkill.rfSpellDamageBonusPct}% More Spell Damage`
+                          : `Secondary ${sSkill.isSpell ? 'Spell' : 'Attack'}: ${sSkill.name} (RMB / E) · ${sSkill.castsPerSec} ${sSkill.isSpell ? 'CPS' : 'APS'} · ${sSkill.manaCost} Mana · Requires: ${sSkill.requirementLabel}`
+                      }
                     >
-                      <Zap className="w-4 h-4" style={{ color: build.secondarySkill.color }} />
+                      {sSkill.isToggleAura ? (
+                        <Flame className="w-4 h-4" style={{ color: sSkill.usable ? sSkill.color : '#F87171' }} />
+                      ) : (
+                        <Zap className="w-4 h-4" style={{ color: sSkill.usable ? sSkill.color : '#F87171' }} />
+                      )}
                       <span className="text-[9px] font-mono text-[#DBEAFE] mt-0.5 truncate max-w-[44px]">
-                        {build.secondarySkill.name.split(' ')[0]}
+                        {sSkill.name.split(' ')[0]}
                       </span>
                       <span className="absolute top-0.5 left-1 text-[8px] font-mono text-[#93C5FD]">RMB</span>
-                      <span
-                        className={`absolute top-0.5 right-1 text-[8px] font-mono font-bold ${
-                          sOom ? 'text-[#F87171]' : 'text-[#60A5FA]'
-                        }`}
-                      >
-                        {build.secondarySkill.manaCost}
-                      </span>
+                      {!sSkill.usable ? (
+                        <span className="absolute top-0.5 right-0.5 text-[7px] font-mono font-bold text-[#FCA5A5] bg-[#7F1D1D]/90 px-0.5 rounded-xs">
+                          REQ
+                        </span>
+                      ) : sSkill.isToggleAura ? (
+                        <span
+                          className={`absolute top-0.5 right-0.5 text-[7px] font-mono font-bold px-0.5 rounded-xs ${
+                            sRfOn ? 'text-[#FEF08A] bg-[#9A3412]/90' : 'text-[#9E9589]'
+                          }`}
+                        >
+                          {sRfOn ? 'ON' : 'OFF'}
+                        </span>
+                      ) : (
+                        <span
+                          className={`absolute top-0.5 right-1 text-[8px] font-mono font-bold ${
+                            sOom ? 'text-[#F87171]' : 'text-[#60A5FA]'
+                          }`}
+                        >
+                          {sSkill.manaCost}
+                        </span>
+                      )}
                     </button>
                   </>
                 );

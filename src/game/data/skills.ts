@@ -1,4 +1,98 @@
-import { ActiveSkillDef, SkillId, SupportGemDef, SupportGemId } from '../types';
+import {
+  ActiveSkillDef,
+  GearItem,
+  OffhandClass,
+  SkillId,
+  SupportGemDef,
+  SupportGemId,
+  WeaponClass,
+} from '../types';
+
+export const WEAPON_CLASS_LABELS: Record<WeaponClass, string> = {
+  sword: 'Sword',
+  dagger: 'Dagger',
+  sceptre: 'Sceptre',
+  wand: 'Wand',
+  bow: 'Bow',
+  unarmed: 'Unarmed',
+};
+
+export const OFFHAND_CLASS_LABELS: Record<OffhandClass, string> = {
+  shield: 'Shield',
+  quiver: 'Quiver',
+  focus: 'Focus',
+  none: 'None',
+};
+
+export function getWeaponClass(weapon?: Pick<GearItem, 'slot' | 'baseName'> | null): WeaponClass {
+  if (!weapon || weapon.slot !== 'weapon') return 'unarmed';
+  const lower = weapon.baseName.toLowerCase();
+  if (lower.includes('bow') || lower.includes('recurve')) return 'bow';
+  if (lower.includes('wand')) return 'wand';
+  if (lower.includes('dagger') || lower.includes('fang')) return 'dagger';
+  if (lower.includes('sceptre') || lower.includes('rod') || lower.includes('mace')) return 'sceptre';
+  return 'sword';
+}
+
+export function getOffhandClass(offhand?: Pick<GearItem, 'slot' | 'baseName'> | null): OffhandClass {
+  if (!offhand || offhand.slot !== 'offhand') return 'none';
+  const lower = offhand.baseName.toLowerCase();
+  if (lower.includes('buckler') || lower.includes('shield') || lower.includes('aegis')) return 'shield';
+  if (lower.includes('quiver')) return 'quiver';
+  return 'focus';
+}
+
+function formatListOr(items: string[]): string {
+  if (items.length <= 1) return items[0] || '';
+  if (items.length === 2) return `${items[0]} or ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
+}
+
+export function getSkillRequirementLabel(skill: ActiveSkillDef): string {
+  const parts: string[] = [];
+  if (skill.allowedWeapons && skill.allowedWeapons.length > 0) {
+    parts.push(formatListOr(skill.allowedWeapons.map((w) => WEAPON_CLASS_LABELS[w])));
+  }
+  if (skill.requiredOffhand) {
+    parts.push(`${OFFHAND_CLASS_LABELS[skill.requiredOffhand]} (Off-Hand)`);
+  }
+  if (parts.length === 0) return 'Any Weapon';
+  return parts.join(' + ');
+}
+
+export function checkSkillWeaponCompatibility(
+  skill: ActiveSkillDef,
+  weapon?: Pick<GearItem, 'slot' | 'baseName'> | null,
+  offhand?: Pick<GearItem, 'slot' | 'baseName'> | null
+): { usable: boolean; reason?: string; requirementLabel: string } {
+  const requirementLabel = getSkillRequirementLabel(skill);
+  const wClass = getWeaponClass(weapon);
+  const oClass = getOffhandClass(offhand);
+
+  if (skill.allowedWeapons && skill.allowedWeapons.length > 0) {
+    if (wClass === 'unarmed' || !skill.allowedWeapons.includes(wClass)) {
+      const reqStr = formatListOr(skill.allowedWeapons.map((w) => WEAPON_CLASS_LABELS[w]));
+      const eqStr = wClass === 'unarmed' ? 'Unarmed' : WEAPON_CLASS_LABELS[wClass];
+      return {
+        usable: false,
+        reason: `Requires ${reqStr} (equipped: ${eqStr})`,
+        requirementLabel,
+      };
+    }
+  }
+
+  if (skill.requiredOffhand && oClass !== skill.requiredOffhand) {
+    const reqOff = OFFHAND_CLASS_LABELS[skill.requiredOffhand];
+    const eqOff = oClass === 'none' ? 'Empty Off-Hand' : OFFHAND_CLASS_LABELS[oClass];
+    return {
+      usable: false,
+      reason: `Requires ${reqOff} in Off-Hand (equipped: ${eqOff})`,
+      requirementLabel,
+    };
+  }
+
+  return { usable: true, requirementLabel };
+}
 
 export const SUPPORT_GEMS: Record<SupportGemId, SupportGemDef> = {
   gmp: {
@@ -73,7 +167,7 @@ export const SUPPORT_GEMS: Record<SupportGemId, SupportGemDef> = {
     color: 'crimson',
     shortCode: 'MST',
     description: '32% More Attack Speed and 45% chance to unleash an instant echo strike.',
-    compatibleTags: ['melee', 'bow', 'strike'],
+    compatibleTags: ['melee', 'bow', 'wand', 'shield', 'strike'],
     manaMultiplier: 1.4,
     stats: { moreAttackSpeed: 32, doubleCastChance: 45, moreDamage: -10 },
     visualEffect: 'Rapid double-cadence swings and flurry streaks.',
@@ -203,6 +297,7 @@ export const ACTIVE_SKILLS: Record<SkillId, ActiveSkillDef> = {
     subtitle: 'Molten Sweeping Arc',
     description: 'Sweeps a blazing crescent of abyssal fire and steel that cleaves entire packs and erupts into molten waves.',
     tags: ['melee', 'aoe', 'fire', 'physical', 'strike'],
+    allowedWeapons: ['sword', 'sceptre'],
     baseDamageType: 'fire',
     baseDamageMin: 22,
     baseDamageMax: 36,
@@ -381,6 +476,7 @@ export const ACTIVE_SKILLS: Record<SkillId, ActiveSkillDef> = {
     subtitle: 'Ricocheting Bow Volley',
     description: 'Looses rapid-fire obsidian arrows infused with biting cold that pierce, fork, and chain-ricochet through entire chambers.',
     tags: ['bow', 'projectile', 'physical', 'cold'],
+    allowedWeapons: ['bow'],
     baseDamageType: 'cold',
     baseDamageMin: 17,
     baseDamageMax: 29,
@@ -406,6 +502,222 @@ export const ACTIVE_SKILLS: Record<SkillId, ActiveSkillDef> = {
       { id: 'gb_w1', name: 'Tailwind Stride', description: '+16% Attack Speed and +10% Move Speed per rank.', x: 30, y: 50, maxRank: 3, connections: ['gb_root', 'gb_w2', 'gb_nw', 'gb_sw'], statsPerRank: { attackSpeed: 16, moveSpeed: 10 } },
       { id: 'gb_sw', name: 'Siphoning Quiver', description: '+2% Life Leech and +20% Double-Volley Chance per rank.', x: 25, y: 75, maxRank: 2, connections: ['gb_w1', 'gb_s2'], isNotable: true, statsPerRank: { lifeLeechPct: 2, doubleCastChance: 20 } },
       { id: 'gb_w2', name: 'Mirage Archer Echo', description: '50% Double-Volley Echo Chance and +24% More Damage.', x: 12, y: 50, maxRank: 1, connections: ['gb_w1'], isKeystone: true, statsPerRank: { doubleCastChance: 50, moreDamage: 24 } },
+    ],
+  },
+
+  righteous_fire: {
+    id: 'righteous_fire',
+    name: 'Righteous Fire',
+    subtitle: 'Sacred Immolation Aura',
+    description: 'Toggleable spell aura that engulfs you in holy fire, continuously burning nearby enemies based on your Maximum Life & Energy Shield while scorching yourself (mitigated by Fire Resistance) and granting +25% More Spell Damage.',
+    tags: ['spell', 'aoe', 'fire', 'aura', 'burn'],
+    isToggleAura: true,
+    selfBurnLifePct: 12,
+    spellDamageBuffPct: 25,
+    baseDamageType: 'fire',
+    baseDamageMin: 38,
+    baseDamageMax: 48,
+    baseCooldown: 0.35,
+    baseManaCost: 0,
+    baseCritChance: 0,
+    baseAoeRadius: 142,
+    baseProjectiles: 0,
+    range: 142,
+    color: '#F97316',
+    secondaryColor: '#FDE047',
+    tree: [
+      { id: 'rf_root', name: 'Consecrated Flame', description: 'Root of Righteous Fire. +15% Burning Radius, +15% Fire Resistance, and +10 Life Regen.', x: 50, y: 50, maxRank: 1, connections: ['rf_n1', 'rf_e1', 'rf_s1', 'rf_w1'], isStart: true, statsPerRank: { aoeRadius: 15, fireRes: 15, lifeRegen: 10 } },
+      // North: Screenwide Burning Radius & Cremation
+      { id: 'rf_n1', name: 'Blazing Halo', description: '+20% Burning Aura Radius and +14% Area Damage per rank.', x: 50, y: 31, maxRank: 3, connections: ['rf_root', 'rf_n2', 'rf_ne'], statsPerRank: { aoeRadius: 20, incAoeDamage: 14 } },
+      { id: 'rf_n2', name: 'Searing Cataclysm', description: '+35% More Area of Effect Radius and 30% More Burning Damage.', x: 50, y: 13, maxRank: 1, connections: ['rf_n1', 'rf_nw'], isKeystone: true, statsPerRank: { moreAoeRadius: 35, moreDamage: 30 } },
+      { id: 'rf_nw', name: 'Hinekora Cremation', description: 'Enemies burned to death explode for +12% Max Life as Fire AoE per rank.', x: 24, y: 22, maxRank: 2, connections: ['rf_n2', 'rf_w1'], isNotable: true, statsPerRank: { explodeOnDeathPct: 12, incFire: 18 } },
+      // East: Solar Flares & Vaal Eruptions
+      { id: 'rf_e1', name: 'Cinder Pulses', description: 'Aura periodically radiates +2 searing embers per rank.', x: 70, y: 50, maxRank: 2, connections: ['rf_root', 'rf_e2', 'rf_ne'], statsPerRank: { extraProjectiles: 2, incFire: 16 } },
+      { id: 'rf_ne', name: 'Wildfire Spread', description: '+25% Ignite Chance and +25% Ailment Effect per rank.', x: 75, y: 26, maxRank: 2, connections: ['rf_n1', 'rf_e1', 'rf_e2'], isNotable: true, statsPerRank: { igniteChance: 25, ailmentEffect: 25 } },
+      { id: 'rf_e2', name: 'Vaal Righteous Fire', description: 'Periodically erupts a blistering sacred shockwave; +34% More Burning Damage & +15% Area.', x: 88, y: 48, maxRank: 1, connections: ['rf_e1', 'rf_ne', 'rf_se'], isKeystone: true, statsPerRank: { novaRingCast: 1, moreDamage: 34, aoeRadius: 15 } },
+      // South: Sustain, Fire Res & Life Scaling
+      { id: 'rf_s1', name: 'Sanctified Vigour', description: '+12% Fire Resistance, +14 Life Regen, and +6% Max Life per rank.', x: 50, y: 69, maxRank: 3, connections: ['rf_root', 'rf_s2', 'rf_se'], statsPerRank: { fireRes: 12, lifeRegen: 14, incLife: 6 } },
+      { id: 'rf_se', name: 'Purity of Fire', description: '+18% Fire Resistance and +45 Max Life per rank.', x: 74, y: 74, maxRank: 2, connections: ['rf_s1', 'rf_e2'], isNotable: true, statsPerRank: { fireRes: 18, maxLife: 45 } },
+      { id: 'rf_s2', name: 'Unbreakable Pyre', description: '+35 Life Regen, +15% Max Life, and 38% More Burning Damage.', x: 50, y: 87, maxRank: 1, connections: ['rf_s1', 'rf_sw'], isKeystone: true, statsPerRank: { lifeRegen: 35, incLife: 15, moreDamage: 38 } },
+      // West: Spell Buff & Chaos Conversion
+      { id: 'rf_w1', name: 'Spellfire Conduit', description: '+16% Fire Damage, +12% Spell Damage, and +10% Move Speed per rank.', x: 30, y: 50, maxRank: 3, connections: ['rf_root', 'rf_w2', 'rf_nw', 'rf_sw'], statsPerRank: { incFire: 16, incSpell: 12, moveSpeed: 10 } },
+      { id: 'rf_sw', name: 'Pious Aegis', description: '+55 Max Energy Shield and +15 Life Regen per rank.', x: 25, y: 75, maxRank: 2, connections: ['rf_w1', 'rf_s2'], isNotable: true, statsPerRank: { maxWard: 55, lifeRegen: 15 } },
+      { id: 'rf_w2', name: 'Ebony Flame', description: 'Converts 100% Righteous Fire Burn to Void Chaos Flame; +36% More Damage & +20% Area.', x: 12, y: 50, maxRank: 1, connections: ['rf_w1'], isKeystone: true, statsPerRank: { fireToChaosPct: 100, moreDamage: 36, aoeRadius: 20 } },
+    ],
+  },
+
+  kinetic_blast: {
+    id: 'kinetic_blast',
+    name: 'Kinetic Blast',
+    subtitle: 'Explosive Wand Barrage',
+    description: 'Fires high-velocity arcane bolts from your Wand that detonate into overlapping kinetic shockwaves on every impact, pierce, and chain.',
+    tags: ['wand', 'projectile', 'aoe', 'physical', 'lightning'],
+    allowedWeapons: ['wand'],
+    baseDamageType: 'lightning',
+    baseDamageMin: 16,
+    baseDamageMax: 32,
+    baseCooldown: 0.45,
+    baseManaCost: 9,
+    baseCritChance: 9.0,
+    baseAoeRadius: 68,
+    baseProjectiles: 2,
+    range: 345,
+    color: '#38BDF8',
+    secondaryColor: '#FDE047',
+    tree: [
+      { id: 'kb_root', name: 'Kinetic Core', description: 'Root of Kinetic Blast. +1 Bolt & +15% Explosion Radius.', x: 50, y: 50, maxRank: 1, connections: ['kb_n1', 'kb_e1', 'kb_s1', 'kb_w1'], isStart: true, statsPerRank: { extraProjectiles: 1, aoeRadius: 15 } },
+      { id: 'kb_n1', name: 'Overlapping Blasts', description: '+18% Area of Effect Radius and +14% Area Damage per rank.', x: 50, y: 31, maxRank: 3, connections: ['kb_root', 'kb_n2', 'kb_ne'], statsPerRank: { aoeRadius: 18, incAoeDamage: 14 } },
+      { id: 'kb_n2', name: 'Kinetic Storm', description: '+3 Additional Bolts and +25% More Area Radius.', x: 50, y: 13, maxRank: 1, connections: ['kb_n1', 'kb_nw'], isKeystone: true, statsPerRank: { extraProjectiles: 3, moreAoeRadius: 25 } },
+      { id: 'kb_nw', name: 'Shattering Impulse', description: 'Slain foes explode for +10% Max Life in Lightning AoE per rank.', x: 24, y: 22, maxRank: 2, connections: ['kb_n2', 'kb_w1'], isNotable: true, statsPerRank: { explodeOnDeathPct: 10, shockChance: 25 } },
+      { id: 'kb_e1', name: 'Ricochet Matrix', description: '+2 Pierce and +1 Fork per rank.', x: 70, y: 50, maxRank: 2, connections: ['kb_root', 'kb_e2', 'kb_ne'], statsPerRank: { pierceCount: 2, forkCount: 1 } },
+      { id: 'kb_ne', name: 'Arcing Detonations', description: '+1 Chain and +18% Projectile Damage per rank.', x: 75, y: 26, maxRank: 2, connections: ['kb_n1', 'kb_e1', 'kb_e2'], isNotable: true, statsPerRank: { chainCount: 1, incProjectile: 18 } },
+      { id: 'kb_e2', name: 'Returning Impulse', description: 'Kinetic bolts return through the pack triggering double explosions; +24% More Damage.', x: 88, y: 48, maxRank: 1, connections: ['kb_e1', 'kb_ne', 'kb_se'], isKeystone: true, statsPerRank: { projectileReturn: 1, moreDamage: 24 } },
+      { id: 'kb_s1', name: 'Power Siphon Edge', description: '+2.5% Base Crit Chance and +28% Crit Multiplier per rank.', x: 50, y: 69, maxRank: 3, connections: ['kb_root', 'kb_s2', 'kb_se'], statsPerRank: { flatCritChance: 2.5, critMulti: 28 } },
+      { id: 'kb_se', name: 'Spellslinger Trigger', description: 'Critical hits automatically trigger your Secondary Skill; +14% Attack Speed.', x: 74, y: 74, maxRank: 1, connections: ['kb_s1', 'kb_e2'], isNotable: true, statsPerRank: { castOnCritEnabled: 1, attackSpeed: 14 } },
+      { id: 'kb_s2', name: 'Overcharged Wand', description: '38% More Damage and +50% Crit Multiplier.', x: 50, y: 87, maxRank: 1, connections: ['kb_s1', 'kb_sw'], isKeystone: true, statsPerRank: { moreDamage: 38, critMulti: 50 } },
+      { id: 'kb_w1', name: 'Rapid Cadence', description: '+16% Attack Speed and +14% Lightning Damage per rank.', x: 30, y: 50, maxRank: 3, connections: ['kb_root', 'kb_w2', 'kb_nw', 'kb_sw'], statsPerRank: { attackSpeed: 16, incLightning: 14 } },
+      { id: 'kb_sw', name: 'Siphoning Surge', description: '+2% Life Leech and +20% Double-Shot Chance per rank.', x: 25, y: 75, maxRank: 2, connections: ['kb_w1', 'kb_s2'], isNotable: true, statsPerRank: { lifeLeechPct: 2, doubleCastChance: 20 } },
+      { id: 'kb_w2', name: 'Barrage Overdrive', description: '+30% More Attack Speed and 45% Double-Shot Echo Chance.', x: 12, y: 50, maxRank: 1, connections: ['kb_w1'], isKeystone: true, statsPerRank: { moreAttackSpeed: 30, doubleCastChance: 45 } },
+    ],
+  },
+
+  venom_lash: {
+    id: 'venom_lash',
+    name: 'Viper Strike',
+    subtitle: 'Venomous Dagger Assault',
+    description: 'Unleashes blistering twin-arc dagger slashes dripping with lethal Chaos venom and bleed, capable of bursting poisoned packs and throwing chaining fangs.',
+    tags: ['melee', 'strike', 'chaos', 'physical'],
+    allowedWeapons: ['dagger'],
+    baseDamageType: 'chaos',
+    baseDamageMin: 20,
+    baseDamageMax: 34,
+    baseCooldown: 0.42,
+    baseManaCost: 6,
+    baseCritChance: 10.5,
+    baseAoeRadius: 84,
+    baseProjectiles: 0,
+    range: 108,
+    color: '#10B981',
+    secondaryColor: '#A855F7',
+    tree: [
+      { id: 'vl_root', name: 'Nightblade Fang', description: 'Root of Viper Strike. +16% Attack Speed & +25% Bleed Chance.', x: 50, y: 50, maxRank: 1, connections: ['vl_n1', 'vl_e1', 'vl_s1', 'vl_w1'], isStart: true, statsPerRank: { attackSpeed: 16, bleedChance: 25 } },
+      { id: 'vl_n1', name: 'Sweeping Flurry', description: '+18% Strike Area and +15% Chaos Damage per rank.', x: 50, y: 31, maxRank: 3, connections: ['vl_root', 'vl_n2', 'vl_ne'], statsPerRank: { aoeRadius: 18, incChaos: 15 } },
+      { id: 'vl_n2', name: 'Pestilent Whirlpool', description: 'Strikes hit in a full 360-degree toxic arc; +28% More Damage.', x: 50, y: 13, maxRank: 1, connections: ['vl_n1', 'vl_nw'], isKeystone: true, statsPerRank: { novaRingCast: 1, moreDamage: 28, aoeRadius: 18 } },
+      { id: 'vl_nw', name: 'Plague Proliferation', description: 'Slain enemies erupt for +12% Max Life as Chaos AoE per rank.', x: 24, y: 22, maxRank: 2, connections: ['vl_n2', 'vl_w1'], isNotable: true, statsPerRank: { explodeOnDeathPct: 12, incChaos: 16 } },
+      { id: 'vl_e1', name: 'Cobra Lash', description: 'Strikes launch +2 venomous chaining daggers per rank.', x: 70, y: 50, maxRank: 2, connections: ['vl_root', 'vl_e2', 'vl_ne'], statsPerRank: { extraProjectiles: 2, incProjectile: 14 } },
+      { id: 'vl_ne', name: 'Serpent Chain', description: 'Venomous daggers Chain +2 and Pierce +1.', x: 75, y: 26, maxRank: 2, connections: ['vl_n1', 'vl_e1', 'vl_e2'], isNotable: true, statsPerRank: { chainCount: 2, pierceCount: 1 } },
+      { id: 'vl_e2', name: 'Venom Gyre', description: 'Thrown fangs return back through enemies; +24% More Damage & +2 Projectiles.', x: 88, y: 48, maxRank: 1, connections: ['vl_e1', 'vl_ne', 'vl_se'], isKeystone: true, statsPerRank: { projectileReturn: 1, extraProjectiles: 2, moreDamage: 24 } },
+      { id: 'vl_s1', name: 'Elusive Ambush', description: '+2.5% Base Crit Chance and +28% Crit Multiplier per rank.', x: 50, y: 69, maxRank: 3, connections: ['vl_root', 'vl_s2', 'vl_se'], statsPerRank: { flatCritChance: 2.5, critMulti: 28 } },
+      { id: 'vl_se', name: 'Virulent Toxin', description: '+25% Bleed Chance and +30% Ailment Effect per rank.', x: 74, y: 74, maxRank: 2, connections: ['vl_s1', 'vl_e2'], isNotable: true, statsPerRank: { bleedChance: 25, ailmentEffect: 30 } },
+      { id: 'vl_s2', name: 'Heartstopper Execution', description: '42% More Chaos Damage and +55% Crit Multiplier.', x: 50, y: 87, maxRank: 1, connections: ['vl_s1', 'vl_sw'], isKeystone: true, statsPerRank: { moreDamage: 42, critMulti: 55 } },
+      { id: 'vl_w1', name: 'Shadow Tempo', description: '+18% Attack Speed and +1.8% Life Leech per rank.', x: 30, y: 50, maxRank: 3, connections: ['vl_root', 'vl_w2', 'vl_nw', 'vl_sw'], statsPerRank: { attackSpeed: 18, lifeLeechPct: 1.8 } },
+      { id: 'vl_sw', name: 'Mistwalker Reflex', description: '+12% Move Speed and +22% Double-Strike Chance per rank.', x: 25, y: 75, maxRank: 2, connections: ['vl_w1', 'vl_s2'], isNotable: true, statsPerRank: { moveSpeed: 12, doubleCastChance: 22 } },
+      { id: 'vl_w2', name: 'Assassin Reflexes', description: 'Critical hits trigger your Secondary Skill; +26% More Attack Speed.', x: 12, y: 50, maxRank: 1, connections: ['vl_w1'], isKeystone: true, statsPerRank: { castOnCritEnabled: 1, moreAttackSpeed: 26 } },
+    ],
+  },
+
+  toxic_rain: {
+    id: 'toxic_rain',
+    name: 'Toxic Rain',
+    subtitle: 'Chaos Spore Bow Volley',
+    description: 'Fires skyward volleys of virulent arrows from your Bow that rain down at the cursor in overlapping Chaos spore explosions, chilling and melting dense packs.',
+    tags: ['bow', 'aoe', 'projectile', 'chaos'],
+    allowedWeapons: ['bow'],
+    baseDamageType: 'chaos',
+    baseDamageMin: 21,
+    baseDamageMax: 35,
+    baseCooldown: 0.54,
+    baseManaCost: 10,
+    baseCritChance: 7.5,
+    baseAoeRadius: 104,
+    baseProjectiles: 3,
+    range: 360,
+    color: '#A855F7',
+    secondaryColor: '#34D399',
+    tree: [
+      { id: 'tr_root', name: 'Spore Quiver', description: 'Root of Toxic Rain. +1 Spore Pod & +15% Area Radius.', x: 50, y: 50, maxRank: 1, connections: ['tr_n1', 'tr_e1', 'tr_s1', 'tr_w1'], isStart: true, statsPerRank: { extraProjectiles: 1, aoeRadius: 15 } },
+      { id: 'tr_n1', name: 'Blooming Pods', description: '+20% Area of Effect Radius and +14% Area Damage per rank.', x: 50, y: 31, maxRank: 3, connections: ['tr_root', 'tr_n2', 'tr_ne'], statsPerRank: { aoeRadius: 20, incAoeDamage: 14 } },
+      { id: 'tr_n2', name: 'Blighted Canopy', description: '+35% More Area Radius and 30% More Chaos Damage.', x: 50, y: 13, maxRank: 1, connections: ['tr_n1', 'tr_nw'], isKeystone: true, statsPerRank: { moreAoeRadius: 35, moreDamage: 30 } },
+      { id: 'tr_nw', name: 'Caustic Rupture', description: 'Slain enemies burst for +12% Max Life as Chaos AoE per rank.', x: 24, y: 22, maxRank: 2, connections: ['tr_n2', 'tr_w1'], isNotable: true, statsPerRank: { explodeOnDeathPct: 12, incChaos: 18 } },
+      { id: 'tr_e1', name: 'Dense Barrage', description: '+1 Additional Spore Pod per rank.', x: 70, y: 50, maxRank: 3, connections: ['tr_root', 'tr_e2', 'tr_ne'], statsPerRank: { extraProjectiles: 1, incChaos: 12 } },
+      { id: 'tr_ne', name: 'Withering Vines', description: '+30% Chill Slow Chance and +25% Ailment Effect per rank.', x: 75, y: 26, maxRank: 2, connections: ['tr_n1', 'tr_e1', 'tr_e2'], isNotable: true, statsPerRank: { chillChance: 30, ailmentEffect: 25 } },
+      { id: 'tr_e2', name: 'Deluge of Spores', description: '+3 Additional Spore Pods and 45% Double-Volley Chance.', x: 88, y: 48, maxRank: 1, connections: ['tr_e1', 'tr_ne', 'tr_se'], isKeystone: true, statsPerRank: { extraProjectiles: 3, doubleCastChance: 45 } },
+      { id: 'tr_s1', name: 'Venomous Focus', description: '+22% Chaos Damage and +22% Crit Multiplier per rank.', x: 50, y: 69, maxRank: 3, connections: ['tr_root', 'tr_s2', 'tr_se'], statsPerRank: { incChaos: 22, critMulti: 22 } },
+      { id: 'tr_se', name: 'Deadeye Aim', description: '+2.5% Base Crit Chance and +20% Projectile Damage per rank.', x: 74, y: 74, maxRank: 2, connections: ['tr_s1', 'tr_e2'], isNotable: true, statsPerRank: { flatCritChance: 2.5, incProjectile: 20 } },
+      { id: 'tr_s2', name: 'Apex Miasma', description: '42% More Chaos Damage and +30% Ailment Effect.', x: 50, y: 87, maxRank: 1, connections: ['tr_s1', 'tr_sw'], isKeystone: true, statsPerRank: { moreDamage: 42, ailmentEffect: 30 } },
+      { id: 'tr_w1', name: 'Pathfinder Grace', description: '+16% Attack Speed and +10% Move Speed per rank.', x: 30, y: 50, maxRank: 3, connections: ['tr_root', 'tr_w2', 'tr_nw', 'tr_sw'], statsPerRank: { attackSpeed: 16, moveSpeed: 10 } },
+      { id: 'tr_sw', name: 'Siphoning Sap', description: '+2.2% Life Leech and +14% Area Damage per rank.', x: 25, y: 75, maxRank: 2, connections: ['tr_w1', 'tr_s2'], isNotable: true, statsPerRank: { lifeLeechPct: 2.2, incAoeDamage: 14 } },
+      { id: 'tr_w2', name: 'Mirage Rain', description: '+26% More Attack Speed and 22% More Damage.', x: 12, y: 50, maxRank: 1, connections: ['tr_w1'], isKeystone: true, statsPerRank: { moreAttackSpeed: 26, moreDamage: 22 } },
+    ],
+  },
+
+  cyclone_whirl: {
+    id: 'cyclone_whirl',
+    name: 'Cyclone',
+    subtitle: '360° Spinning Steel Tempest',
+    description: 'Channel a relentless 360-degree whirlwind of steel around yourself at blistering attack speed. Requires a Melee weapon (Sword, Dagger, or Sceptre) and excels with Cast on Crit.',
+    tags: ['melee', 'aoe', 'physical'],
+    allowedWeapons: ['sword', 'dagger', 'sceptre'],
+    baseDamageType: 'physical',
+    baseDamageMin: 12,
+    baseDamageMax: 21,
+    baseCooldown: 0.24,
+    baseManaCost: 4,
+    baseCritChance: 8.5,
+    baseAoeRadius: 102,
+    baseProjectiles: 0,
+    range: 105,
+    color: '#E2E8F0',
+    secondaryColor: '#EF4444',
+    tree: [
+      { id: 'cy_root', name: 'Whirling Momentum', description: 'Root of Cyclone. +15% Spin Radius & +12% Move Speed.', x: 50, y: 50, maxRank: 1, connections: ['cy_n1', 'cy_e1', 'cy_s1', 'cy_w1'], isStart: true, statsPerRank: { aoeRadius: 15, moveSpeed: 12 } },
+      { id: 'cy_n1', name: 'Expanding Vortex', description: '+22% Spin Radius and +12% Area Damage per rank.', x: 50, y: 31, maxRank: 3, connections: ['cy_root', 'cy_n2', 'cy_ne'], statsPerRank: { aoeRadius: 22, incAoeDamage: 12 } },
+      { id: 'cy_n2', name: 'Slayer Impact', description: '+38% More Area Radius and 28% More Melee Damage.', x: 50, y: 13, maxRank: 1, connections: ['cy_n1', 'cy_nw'], isKeystone: true, statsPerRank: { moreAoeRadius: 38, moreDamage: 28 } },
+      { id: 'cy_nw', name: 'Hemophilia Rupture', description: 'Bleeding foes explode for +10% Max Life in Physical AoE per rank.', x: 24, y: 22, maxRank: 2, connections: ['cy_n2', 'cy_w1'], isNotable: true, statsPerRank: { explodeOnDeathPct: 10, bleedChance: 25 } },
+      { id: 'cy_e1', name: 'Shockwave Spin', description: 'Cyclone flings +2 steel wave projectiles per rank.', x: 70, y: 50, maxRank: 2, connections: ['cy_root', 'cy_e2', 'cy_ne'], statsPerRank: { extraProjectiles: 2, incPhys: 14 } },
+      { id: 'cy_ne', name: 'Razor Gales', description: 'Steel waves Pierce +2 and gain +20% Crit Multiplier per rank.', x: 75, y: 26, maxRank: 2, connections: ['cy_n1', 'cy_e1', 'cy_e2'], isNotable: true, statsPerRank: { pierceCount: 2, critMulti: 20 } },
+      { id: 'cy_e2', name: 'Cast on Crit Engine', description: 'Critical hits automatically trigger your Secondary Skill; +3% Base Crit Chance.', x: 88, y: 48, maxRank: 1, connections: ['cy_e1', 'cy_ne', 'cy_se'], isKeystone: true, statsPerRank: { castOnCritEnabled: 1, flatCritChance: 3 } },
+      { id: 'cy_s1', name: 'Impaling Edge', description: '+2.5% Base Crit Chance and +26% Crit Multi per rank.', x: 50, y: 69, maxRank: 3, connections: ['cy_root', 'cy_s2', 'cy_se'], statsPerRank: { flatCritChance: 2.5, critMulti: 26 } },
+      { id: 'cy_se', name: 'Brutal Cleaver', description: '+22% Physical Damage and +25% Bleed Chance per rank.', x: 74, y: 74, maxRank: 2, connections: ['cy_s1', 'cy_e2'], isNotable: true, statsPerRank: { incPhys: 22, bleedChance: 25 } },
+      { id: 'cy_s2', name: 'Master of Metal', description: '40% More Physical Damage and +50% Crit Multiplier.', x: 50, y: 87, maxRank: 1, connections: ['cy_s1', 'cy_sw'], isKeystone: true, statsPerRank: { moreDamage: 40, critMulti: 50 } },
+      { id: 'cy_w1', name: 'Bladestorm Velocity', description: '+16% Attack Speed and +2% Life Leech per rank.', x: 30, y: 50, maxRank: 3, connections: ['cy_root', 'cy_w2', 'cy_nw', 'cy_sw'], statsPerRank: { attackSpeed: 16, lifeLeechPct: 2 } },
+      { id: 'cy_sw', name: 'Unstoppable Stride', description: '+14% Move Speed and +75 Armor per rank.', x: 25, y: 75, maxRank: 2, connections: ['cy_w1', 'cy_s2'], isNotable: true, statsPerRank: { moveSpeed: 14, armor: 75 } },
+      { id: 'cy_w2', name: 'Endless Hurricane', description: '+30% More Attack Speed and 35% Double-Hit Chance.', x: 12, y: 50, maxRank: 1, connections: ['cy_w1'], isKeystone: true, statsPerRank: { moreAttackSpeed: 30, doubleCastChance: 35 } },
+    ],
+  },
+
+  shield_throw: {
+    id: 'shield_throw',
+    name: 'Spectral Shield Throw',
+    subtitle: 'Ricocheting Shield Shatter',
+    description: 'Hurls a spectral copy of your equipped Shield that gains bonus damage from your Armor, chains between foes, and shatters into piercing icy shards on impact.',
+    tags: ['shield', 'projectile', 'physical', 'cold'],
+    requiredOffhand: 'shield',
+    baseDamageType: 'cold',
+    baseDamageMin: 22,
+    baseDamageMax: 36,
+    baseCooldown: 0.52,
+    baseManaCost: 8,
+    baseCritChance: 8.5,
+    baseAoeRadius: 64,
+    baseProjectiles: 1,
+    range: 340,
+    color: '#67E8F9',
+    secondaryColor: '#D4A853',
+    tree: [
+      { id: 'st_root', name: 'Aegis Toss', description: 'Root of Spectral Shield Throw. +2 Chains & +60 Armor.', x: 50, y: 50, maxRank: 1, connections: ['st_n1', 'st_e1', 'st_s1', 'st_w1'], isStart: true, statsPerRank: { chainCount: 2, armor: 60 } },
+      { id: 'st_n1', name: 'Shattering Rim', description: '+1 Additional Shatter Shard & +14% Cold Damage per rank.', x: 50, y: 31, maxRank: 3, connections: ['st_root', 'st_n2', 'st_ne'], statsPerRank: { extraProjectiles: 1, incCold: 14 } },
+      { id: 'st_n2', name: 'Glacial Bulwark', description: '+3 Additional Shards and 28% More Projectile Damage.', x: 50, y: 13, maxRank: 1, connections: ['st_n1', 'st_nw'], isKeystone: true, statsPerRank: { extraProjectiles: 3, moreDamage: 28 } },
+      { id: 'st_nw', name: 'Herald of Ice Shatter', description: 'Chilled foes explode for +11% Max Life in Cold AoE per rank.', x: 24, y: 22, maxRank: 2, connections: ['st_n2', 'st_w1'], isNotable: true, statsPerRank: { explodeOnDeathPct: 11, crimsonShatter: 1 } },
+      { id: 'st_e1', name: 'Ricochet Mastery', description: '+1 Chain and +1 Fork per rank.', x: 70, y: 50, maxRank: 2, connections: ['st_root', 'st_e2', 'st_ne'], statsPerRank: { chainCount: 1, forkCount: 1 } },
+      { id: 'st_ne', name: 'Piercing Rim', description: '+2 Pierce and +18% Projectile Damage per rank.', x: 75, y: 26, maxRank: 2, connections: ['st_n1', 'st_e1', 'st_e2'], isNotable: true, statsPerRank: { pierceCount: 2, incProjectile: 18 } },
+      { id: 'st_e2', name: 'Captain Boomerang', description: 'Shield always returns to the exile after chaining; +26% More Damage.', x: 88, y: 48, maxRank: 1, connections: ['st_e1', 'st_ne', 'st_se'], isKeystone: true, statsPerRank: { projectileReturn: 1, moreDamage: 26 } },
+      { id: 'st_s1', name: 'Seething Fury', description: '+2.5% Base Crit Chance and +28% Crit Multiplier per rank.', x: 50, y: 69, maxRank: 3, connections: ['st_root', 'st_s2', 'st_se'], statsPerRank: { flatCritChance: 2.5, critMulti: 28 } },
+      { id: 'st_se', name: 'Fortified Edge', description: '+110 Armor and +20% Cold Damage per rank.', x: 74, y: 74, maxRank: 2, connections: ['st_s1', 'st_e2'], isNotable: true, statsPerRank: { armor: 110, incCold: 20 } },
+      { id: 'st_s2', name: 'Emperor Vigilance', description: '40% More Damage and +180 Armor.', x: 50, y: 87, maxRank: 1, connections: ['st_s1', 'st_sw'], isKeystone: true, statsPerRank: { moreDamage: 40, armor: 180 } },
+      { id: 'st_w1', name: 'Vanguard Tempo', description: '+16% Attack Speed and +2% Life Leech per rank.', x: 30, y: 50, maxRank: 3, connections: ['st_root', 'st_w2', 'st_nw', 'st_sw'], statsPerRank: { attackSpeed: 16, lifeLeechPct: 2 } },
+      { id: 'st_sw', name: 'Glacial Bastion', description: '+45 Max Energy Shield and +25% Chill Chance per rank.', x: 25, y: 75, maxRank: 2, connections: ['st_w1', 'st_s2'], isNotable: true, statsPerRank: { maxWard: 45, chillChance: 25 } },
+      { id: 'st_w2', name: 'Twin Aegis', description: '50% Double-Throw Echo Chance and +22% More Attack Speed.', x: 12, y: 50, maxRank: 1, connections: ['st_w1'], isKeystone: true, statsPerRank: { doubleCastChance: 50, moreAttackSpeed: 22 } },
     ],
   },
 };

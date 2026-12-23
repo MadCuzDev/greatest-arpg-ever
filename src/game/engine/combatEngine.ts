@@ -309,6 +309,10 @@ export interface IsometricWorldSnapshot {
   dmgNumbers: DamageNumberEffect[];
   lootBeams: LootBeamEntity[];
   remoteAllies: RemoteAllyEntity[];
+  rfActive: boolean;
+  rfRadius: number;
+  rfColor: string;
+  rfSecondaryColor: string;
 }
 
 export class ArpgCombatEngine {
@@ -328,6 +332,7 @@ export class ArpgCombatEngine {
   private wardRegenDelay = 0;
   private mana = 80;
   private oomNoticeCd = 0;
+  private weaponNoticeCd = 0;
   private primaryCd = 0;
   private primaryMaxCd = 0.5;
   private secondaryCd = 0;
@@ -335,6 +340,13 @@ export class ArpgCombatEngine {
   private cocInternalCd = 0;
   private swingAnim = 0;
   private walkCycle = 0;
+
+  // Righteous Fire Toggle Aura State
+  private rfActive = false;
+  private rfToggleCd = 0;
+  private rfTickTimer = 0;
+  private rfTickCounter = 0;
+  private rfPulseTimer = 0;
 
   // Co-op Multiplayer State
   private coopBridge: CoopBridgeHooks | null = null;
@@ -1358,13 +1370,13 @@ export class ArpgCombatEngine {
               ? '#C084FC'
               : '#FDE047';
 
-    if (cast.skillId === 'cinder_cleave') {
+    if (cast.skillId === 'cinder_cleave' || cast.skillId === 'cyclone_whirl' || cast.skillId === 'venom_lash') {
       this.slashArcs.push({
         x: cast.x,
         y: cast.y,
         angle: baseAngle,
-        radius: 105 * cast.aoeMult,
-        fullRing: false,
+        radius: (cast.skillId === 'venom_lash' ? 88 : 105) * cast.aoeMult,
+        fullRing: cast.skillId === 'cyclone_whirl',
         color: col,
         secondaryColor: '#FDE68A',
         life: 0,
@@ -1373,41 +1385,43 @@ export class ArpgCombatEngine {
       return;
     }
 
-    if (cast.skillId === 'rift_nova') {
+    if (cast.skillId === 'rift_nova' || cast.skillId === 'righteous_fire') {
       this.shockwaves.push({
         x: cast.x,
         y: cast.y,
-        maxRadius: 125 * cast.aoeMult,
+        maxRadius: 135 * cast.aoeMult,
         color: col,
-        secondaryColor: '#E879F9',
+        secondaryColor: cast.skillId === 'righteous_fire' ? '#FDE047' : '#E879F9',
         life: 0,
         maxLife: 0.36,
       });
       return;
     }
 
-    if (cast.skillId === 'solar_judgement') {
+    if (cast.skillId === 'solar_judgement' || cast.skillId === 'toxic_rain') {
       this.shockwaves.push({
         x: cast.targetX,
         y: cast.targetY,
         maxRadius: 115 * cast.aoeMult,
-        color: '#FDE047',
-        secondaryColor: '#F59E0B',
+        color: cast.skillId === 'toxic_rain' ? '#A855F7' : '#FDE047',
+        secondaryColor: cast.skillId === 'toxic_rain' ? '#34D399' : '#F59E0B',
         life: 0,
         maxLife: 0.45,
-        pillar: true,
+        pillar: cast.skillId === 'solar_judgement',
       });
       return;
     }
 
-    // Cosmetic ally projectiles (Tempest Lance, Sanguine Blades, Gale Barrage)
+    // Cosmetic ally projectiles (Tempest Lance, Sanguine Blades, Gale Barrage, Kinetic Blast, Shield Throw)
     const count = Math.max(1, Math.round(cast.projCount));
     const shape: ProjectileEntity['shape'] =
       cast.skillId === 'tempest_lance'
         ? 'spear'
         : cast.skillId === 'sanguine_blades'
           ? 'dagger'
-          : 'arrow';
+          : cast.skillId === 'kinetic_blast' || cast.skillId === 'shield_throw'
+            ? 'orb'
+            : 'arrow';
     for (let i = 0; i < count; i++) {
       const spread = count > 1 ? -0.35 + (0.7 * i) / (count - 1) : 0;
       const ang = baseAngle + spread;
@@ -1683,16 +1697,93 @@ export class ArpgCombatEngine {
     return true;
   }
 
+  private getEquippedRfSkill(): CompiledSkillStats | null {
+    if (this.build.primarySkill.skillId === 'righteous_fire') return this.build.primarySkill;
+    if (this.build.secondarySkill.skillId === 'righteous_fire') return this.build.secondarySkill;
+    return null;
+  }
+
+  public toggleRighteousFire() {
+    const rfSkill = this.getEquippedRfSkill();
+    if (!rfSkill) return;
+    if (!rfSkill.usable) {
+      this.notifyWeaponMismatch(rfSkill);
+      return;
+    }
+    this.rfActive = !this.rfActive;
+    this.rfToggleCd = 0.4;
+    if (this.rfActive) {
+      this.shockwaves.push({
+        x: this.px,
+        y: this.py,
+        maxRadius: rfSkill.aoeRadius,
+        color: rfSkill.color,
+        secondaryColor: rfSkill.secondaryColor,
+        life: 0,
+        maxLife: 0.42,
+      });
+      arpgAudio.playExplode();
+      this.dmgNumbers.push({
+        x: this.px,
+        y: this.py - 20,
+        vy: -32,
+        text: 'Righteous Fire ON',
+        color: rfSkill.secondaryColor,
+        isCrit: true,
+        life: 0,
+        maxLife: 0.9,
+      });
+    } else {
+      this.dmgNumbers.push({
+        x: this.px,
+        y: this.py - 20,
+        vy: -28,
+        text: 'Righteous Fire OFF',
+        color: '#9E9589',
+        isCrit: false,
+        life: 0,
+        maxLife: 0.75,
+      });
+    }
+  }
+
+  private notifyWeaponMismatch(skill: CompiledSkillStats) {
+    if (this.weaponNoticeCd > 0) return;
+    this.weaponNoticeCd = 1.1;
+    this.exileAction = skill.unusableReason || `Requires ${skill.requirementLabel}`;
+    this.dmgNumbers.push({
+      x: this.px,
+      y: this.py - 20,
+      vy: -30,
+      text: skill.unusableReason || `Requires ${skill.requirementLabel}`,
+      color: '#F87171',
+      isCrit: false,
+      life: 0,
+      maxLife: 1.0,
+    });
+  }
+
   private tryCastPrimary(targetX: number, targetY: number) {
-    if (this.run.isTown || this.primaryCd > 0) return;
+    if (this.run.isTown) return;
     const pSkill = this.build.primarySkill;
+    if (!pSkill.usable) {
+      this.notifyWeaponMismatch(pSkill);
+      return;
+    }
+    if (pSkill.isToggleAura) {
+      if (this.rfToggleCd <= 0) this.toggleRighteousFire();
+      return;
+    }
+    if (this.primaryCd > 0) return;
     if (!this.trySpendMana(pSkill.manaCost)) return;
     const buffs = this.getEffectiveBuffs();
     // PoE-style Attack/Cast Time pacing (no ability cooldown)
     this.primaryMaxCd = 1 / Math.max(0.3, pSkill.castsPerSec * buffs.speedMult);
     this.primaryCd = this.primaryMaxCd;
     this.swingAnim = 1;
-    this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
+    if (pSkill.skillId !== 'cyclone_whirl') {
+      this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
+    }
     this.executeSkill(pSkill, targetX, targetY, false);
     this.coopBridge?.onLocalCast({
       skillId: pSkill.skillId,
@@ -1718,15 +1809,26 @@ export class ArpgCombatEngine {
   }
 
   private tryCastSecondary(targetX: number, targetY: number) {
-    if (this.run.isTown || this.secondaryCd > 0) return;
+    if (this.run.isTown) return;
     const sSkill = this.build.secondarySkill;
+    if (!sSkill.usable) {
+      this.notifyWeaponMismatch(sSkill);
+      return;
+    }
+    if (sSkill.isToggleAura) {
+      if (this.rfToggleCd <= 0) this.toggleRighteousFire();
+      return;
+    }
+    if (this.secondaryCd > 0) return;
     if (!this.trySpendMana(sSkill.manaCost)) return;
     const buffs = this.getEffectiveBuffs();
     // PoE-style Attack/Cast Time pacing (no cooldown on standard attacks/spells)
     this.secondaryMaxCd = 1 / Math.max(0.3, sSkill.castsPerSec * buffs.speedMult);
     this.secondaryCd = this.secondaryMaxCd;
     this.swingAnim = 0.85;
-    this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
+    if (sSkill.skillId !== 'cyclone_whirl') {
+      this.pFacing = Math.atan2(targetY - this.py, targetX - this.px);
+    }
     this.executeSkill(sSkill, targetX, targetY, false);
     this.coopBridge?.onLocalCast({
       skillId: sSkill.skillId,
@@ -1751,6 +1853,127 @@ export class ArpgCombatEngine {
     }
   }
 
+  private updateRighteousFire(dt: number) {
+    const rfSkill = this.getEquippedRfSkill();
+    if (!rfSkill || !rfSkill.usable) {
+      this.rfActive = false;
+      return;
+    }
+    if (!this.rfActive || this.run.isTown) return;
+
+    // Authentic PoE Self-Burn (mitigated by Fire Resistance; automatically turns off at 1 HP so it never suicides)
+    const selfBurn = (rfSkill.rfSelfBurnPerSec || 0) * dt;
+    if (selfBurn > 0) {
+      let rem = selfBurn;
+      if (this.ward > 0) {
+        const absorb = Math.min(this.ward, rem);
+        this.ward -= absorb;
+        rem -= absorb;
+      }
+      if (rem > 0) {
+        this.hp = Math.max(1, this.hp - rem);
+      }
+      if (this.hp <= 1.01) {
+        this.hp = 1;
+        this.rfActive = false;
+        this.dmgNumbers.push({
+          x: this.px,
+          y: this.py - 22,
+          vy: -28,
+          text: 'Righteous Fire faded (1 HP)',
+          color: '#FCA5A5',
+          isCrit: false,
+          life: 0,
+          maxLife: 1.0,
+        });
+        return;
+      }
+    }
+
+    // Rising consecrated flame embers inside the RF circle
+    if (Math.random() < dt * 18 && this.particles.length < 160) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.random() * rfSkill.aoeRadius * 0.92;
+      this.particles.push({
+        x: this.px + Math.cos(ang) * dist,
+        y: this.py + Math.sin(ang) * dist,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -32 - Math.random() * 36,
+        size: 2.2 + Math.random() * 1.8,
+        color: Math.random() < 0.35 ? rfSkill.secondaryColor : rfSkill.color,
+        life: 0,
+        maxLife: 0.38 + Math.random() * 0.22,
+      });
+    }
+
+    // Periodic burning aura tick (5 ticks/sec)
+    this.rfTickTimer += dt;
+    if (this.rfTickTimer >= 0.2) {
+      this.rfTickTimer -= 0.2;
+      this.rfTickCounter += 1;
+      const buffs = this.getEffectiveBuffs();
+      const tickDmg = Math.max(1, Math.round((rfSkill.rfBurnDps || rfSkill.dps) * 0.2 * buffs.dmgMult));
+      const showNumber = this.rfTickCounter % 2 === 0;
+
+      for (const m of [...this.monsters]) {
+        if (Math.hypot(m.x - this.px, m.y - this.py) <= rfSkill.aoeRadius + m.radius) {
+          m.hp -= tickDmg;
+          m.aggroed = true;
+          m.igniteTimer = Math.max(m.igniteTimer, 0.45);
+          this.damageHistory.push({ t: this.time, dmg: tickDmg });
+          if (rfSkill.lifeLeechPct > 0) {
+            const heal = Math.min(this.build.maxLife * 0.04, tickDmg * (rfSkill.lifeLeechPct / 100));
+            this.hp = Math.min(this.build.maxLife, this.hp + heal);
+          }
+          if (showNumber && this.dmgNumbers.length < 44) {
+            this.dmgNumbers.push({
+              x: m.x + (Math.random() - 0.5) * 14,
+              y: m.y,
+              vy: -34,
+              text: this.formatNum(tickDmg),
+              color: rfSkill.color,
+              isCrit: false,
+              life: 0,
+              maxLife: 0.42,
+            });
+          }
+          if (this.coopBridge && m.serverId) {
+            this.coopBridge.onLocalHit({
+              monsterId: m.serverId,
+              damage: tickDmg,
+              isCrit: false,
+              element: rfSkill.damageType,
+            });
+          } else if (m.hp <= 0) {
+            this.handleMonsterDeath(m, rfSkill);
+          }
+        }
+      }
+    }
+
+    // Vaal Righteous Fire shockwave pulse / Cinder Pulse embers when allocated on RF tree
+    if (rfSkill.novaRingCast || rfSkill.projectiles > 0) {
+      this.rfPulseTimer += dt;
+      if (this.rfPulseTimer >= 1.4) {
+        this.rfPulseTimer = 0;
+        if (rfSkill.novaRingCast) {
+          this.shockwaves.push({
+            x: this.px,
+            y: this.py,
+            maxRadius: rfSkill.aoeRadius * 1.15,
+            color: rfSkill.color,
+            secondaryColor: rfSkill.secondaryColor,
+            life: 0,
+            maxLife: 0.36,
+          });
+        }
+        if (rfSkill.projectiles > 0 && this.monsters.length > 0) {
+          this.fireProjectiles(rfSkill, this.px, this.py, this.pFacing, 'orb', true);
+        }
+      }
+    }
+  }
+
   step(rawDt: number) {
     if (this.paused) return;
     const dt = Math.min(0.05, rawDt) * (this.autoPilot ? this.speedMult : 1);
@@ -1759,6 +1982,8 @@ export class ArpgCombatEngine {
     this.primaryCd = Math.max(0, this.primaryCd - dt);
     this.secondaryCd = Math.max(0, this.secondaryCd - dt);
     this.oomNoticeCd = Math.max(0, this.oomNoticeCd - dt);
+    this.weaponNoticeCd = Math.max(0, this.weaponNoticeCd - dt);
+    this.rfToggleCd = Math.max(0, this.rfToggleCd - dt);
     this.cocInternalCd = Math.max(0, this.cocInternalCd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.dashInvuln = Math.max(0, this.dashInvuln - dt);
@@ -1788,6 +2013,8 @@ export class ArpgCombatEngine {
     if (this.wardRegenDelay <= 0 && this.ward < this.build.maxWard) {
       this.ward = Math.min(this.build.maxWard, this.ward + (this.build.maxWard * 0.35 + 14) * dt);
     }
+
+    this.updateRighteousFire(dt);
 
     // Reinforce packs or spawn Boss (Solo combat zones only; Towns/Hideout are safe sanctuaries!)
     if (!this.coopBridge && !this.run.isTown) {
@@ -1953,6 +2180,7 @@ export class ArpgCombatEngine {
         movementMode: this.movementMode,
         isTown: Boolean(this.run.isTown),
         isHideout: Boolean(this.run.isHideout),
+        righteousFireActive: this.rfActive,
       });
     }
   }
@@ -2148,7 +2376,22 @@ export class ArpgCombatEngine {
     if (!nearest) return;
 
     const pSkill = this.build.primarySkill;
-    const idealDist = pSkill.tags.includes('melee') || pSkill.skillId === 'rift_nova' ? Math.max(64, pSkill.aoeRadius * 0.65) : Math.min(250, pSkill.range * 0.72);
+    const sSkill = this.build.secondarySkill;
+
+    // Auto-toggle Righteous Fire when monsters are active and HP is healthy
+    const rfSkill = this.getEquippedRfSkill();
+    if (rfSkill && rfSkill.usable && !this.rfActive && this.hp > this.build.maxLife * 0.42 && this.rfToggleCd <= 0) {
+      this.toggleRighteousFire();
+    }
+
+    const activeLeadSkill = pSkill.usable ? pSkill : sSkill.usable ? sSkill : pSkill;
+    const isCloseRange =
+      activeLeadSkill.tags.includes('melee') ||
+      activeLeadSkill.skillId === 'rift_nova' ||
+      activeLeadSkill.skillId === 'righteous_fire';
+    const idealDist = isCloseRange
+      ? Math.max(54, activeLeadSkill.aoeRadius * 0.6)
+      : Math.min(250, activeLeadSkill.range * 0.72);
     const ang = Math.atan2(nearest.y - this.py, nearest.x - this.px);
     this.pFacing = ang;
 
@@ -2158,20 +2401,31 @@ export class ArpgCombatEngine {
       this.py = pos.y;
       this.walkCycle += dt * 10;
       this.exileAction = 'Auto: Hunting pack';
+    } else if (!pSkill.usable && !sSkill.usable) {
+      this.exileAction = pSkill.unusableReason || 'Weapon incompatible';
     } else {
-      this.exileAction = `Auto: Casting ${pSkill.name}`;
+      this.exileAction = `Auto: Casting ${activeLeadSkill.name}`;
     }
 
-    if (bestDist <= Math.max(pSkill.range, pSkill.aoeRadius + 40)) {
-      this.tryCastPrimary(nearest.x, nearest.y);
-      this.tryCastSecondary(nearest.x, nearest.y);
+    if (bestDist <= Math.max(activeLeadSkill.range, activeLeadSkill.aoeRadius + 40)) {
+      if (pSkill.usable && !pSkill.isToggleAura) this.tryCastPrimary(nearest.x, nearest.y);
+      if (sSkill.usable && !sSkill.isToggleAura) this.tryCastSecondary(nearest.x, nearest.y);
     }
   }
 
   private rollHitDamage(skill: CompiledSkillStats): { damage: number; isCrit: boolean } {
     const buffs = this.getEffectiveBuffs();
-    const raw = (skill.minHit + Math.random() * Math.max(1, skill.maxHit - skill.minHit)) * buffs.dmgMult;
-    const isCrit = Math.random() * 100 < Math.min(98, skill.critChance + buffs.critBonus);
+    // Authentic PoE Righteous Fire Spell Damage Buff while RF is active!
+    const rfSkill = this.rfActive ? this.getEquippedRfSkill() : null;
+    const rfSpellMult =
+      rfSkill && skill.isSpell && !skill.isToggleAura
+        ? 1 + (rfSkill.rfSpellDamageBonusPct || 25) / 100
+        : 1;
+    const raw =
+      (skill.minHit + Math.random() * Math.max(1, skill.maxHit - skill.minHit)) *
+      buffs.dmgMult *
+      rfSpellMult;
+    const isCrit = skill.critChance > 0 && Math.random() * 100 < Math.min(98, skill.critChance + buffs.critBonus);
     const damage = Math.round(isCrit ? raw * (skill.critMulti / 100) : raw);
     return { damage, isCrit };
   }
@@ -2184,22 +2438,27 @@ export class ArpgCombatEngine {
     customOriginX?: number,
     customOriginY?: number
   ) {
+    if (skill.isToggleAura) return;
     const ox = customOriginX ?? this.px;
     const oy = customOriginY ?? this.py;
     const baseAngle = Math.atan2(targetY - oy, targetX - ox);
 
-    if (skill.skillId === 'cinder_cleave') {
+    if (skill.skillId === 'cinder_cleave' || skill.skillId === 'venom_lash' || skill.skillId === 'cyclone_whirl') {
       const radius = skill.aoeRadius;
+      const fullRing = skill.skillId === 'cyclone_whirl' || skill.novaRingCast;
+      if (skill.skillId === 'cyclone_whirl') {
+        this.pFacing += 1.45;
+      }
       this.slashArcs.push({
         x: ox,
         y: oy,
-        angle: baseAngle,
+        angle: skill.skillId === 'cyclone_whirl' ? this.pFacing : baseAngle,
         radius,
-        fullRing: skill.novaRingCast,
+        fullRing,
         color: skill.color,
         secondaryColor: skill.secondaryColor,
         life: 0,
-        maxLife: 0.28,
+        maxLife: skill.skillId === 'cyclone_whirl' ? 0.2 : 0.28,
       });
 
       let hitAny = false;
@@ -2208,11 +2467,11 @@ export class ArpgCombatEngine {
         const dy = m.y - oy;
         const dist = Math.hypot(dx, dy);
         if (dist <= radius + m.radius) {
-          if (!skill.novaRingCast) {
+          if (!fullRing) {
             let diff = Math.atan2(dy, dx) - baseAngle;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
-            if (Math.abs(diff) > 1.32) continue;
+            if (Math.abs(diff) > (skill.skillId === 'venom_lash' ? 1.15 : 1.32)) continue;
           }
           const { damage, isCrit } = this.rollHitDamage(skill);
           this.applyHitToMonster(m, damage, isCrit, skill, isEcho);
@@ -2224,7 +2483,9 @@ export class ArpgCombatEngine {
         if (first) this.triggerChainLightning(first, skill, skill.chain, new Set([first.id]));
       }
       if (skill.projectiles > 0) {
-        this.fireProjectiles(skill, ox, oy, baseAngle, 'orb');
+        const subShape: ProjectileEntity['shape'] =
+          skill.skillId === 'venom_lash' ? 'dagger' : skill.skillId === 'cyclone_whirl' ? 'spear' : 'orb';
+        this.fireProjectiles(skill, ox, oy, baseAngle, subShape, skill.skillId === 'cyclone_whirl');
       }
       return;
     }
@@ -2281,11 +2542,52 @@ export class ArpgCombatEngine {
       return;
     }
 
+    // Toxic Rain: Overlapping Chaos Spore Pods raining down around cursor!
+    if (skill.skillId === 'toxic_rain') {
+      const dist = Math.hypot(targetX - ox, targetY - oy);
+      const cx = dist > skill.range ? ox + Math.cos(baseAngle) * skill.range : targetX;
+      const cy = dist > skill.range ? oy + Math.sin(baseAngle) * skill.range : targetY;
+      const podCount = Math.min(8, Math.max(3, Math.round(skill.projectiles || 3)));
+      const podRadius = Math.round(skill.aoeRadius * 0.68);
+      const spreadR = Math.round(skill.aoeRadius * 0.58);
+
+      for (let i = 0; i < podCount; i++) {
+        const ang = (Math.PI * 2 * i) / podCount + Math.random() * 0.45;
+        const r = i === 0 ? 0 : spreadR * (0.45 + Math.random() * 0.55);
+        const px = Math.max(60, Math.min(WORLD_W - 60, cx + Math.cos(ang) * r));
+        const py = Math.max(60, Math.min(WORLD_H - 60, cy + Math.sin(ang) * r));
+
+        this.shockwaves.push({
+          x: px,
+          y: py,
+          maxRadius: podRadius,
+          color: skill.color,
+          secondaryColor: skill.secondaryColor,
+          life: 0,
+          maxLife: 0.42,
+        });
+
+        for (const m of [...this.monsters]) {
+          if (Math.hypot(m.x - px, m.y - py) <= podRadius + m.radius) {
+            const { damage, isCrit } = this.rollHitDamage(skill);
+            // Overlapping pods deal balanced per-pod damage so multi-pod feels awesome
+            const podDmg = Math.max(1, Math.round(damage * 0.58));
+            m.chillTimer = Math.max(m.chillTimer, 2.2);
+            this.applyHitToMonster(m, podDmg, isCrit, skill, isEcho || i > 0);
+          }
+        }
+      }
+      arpgAudio.playExplode();
+      return;
+    }
+
     const shape: ProjectileEntity['shape'] =
       skill.skillId === 'tempest_lance'
         ? 'spear'
         : skill.skillId === 'sanguine_blades'
         ? 'dagger'
+        : skill.skillId === 'kinetic_blast' || skill.skillId === 'shield_throw'
+        ? 'orb'
         : 'arrow';
     this.fireProjectiles(skill, ox, oy, baseAngle, shape, skill.novaRingCast);
   }
@@ -2412,7 +2714,13 @@ export class ArpgCombatEngine {
 
     if (isCrit) {
       this.screenShake = Math.max(this.screenShake, 2.5);
-      if (skill.castOnCritEnabled && !isTriggeredOrEcho && this.cocInternalCd <= 0) {
+      if (
+        skill.castOnCritEnabled &&
+        !isTriggeredOrEcho &&
+        this.cocInternalCd <= 0 &&
+        this.build.secondarySkill.usable &&
+        !this.build.secondarySkill.isToggleAura
+      ) {
         this.cocInternalCd = 0.24;
         this.executeSkill(this.build.secondarySkill, m.x, m.y, true, m.x, m.y);
       }
@@ -3179,6 +3487,46 @@ export class ArpgCombatEngine {
           p.hitIds.add(m.id);
           this.applyHitToMonster(m, p.damage, p.isCrit, p.skill, false);
 
+          // Kinetic Blast: overlapping arcane AoE shockwaves on every impact!
+          if (p.skill.skillId === 'kinetic_blast') {
+            const blastR = Math.round(p.skill.aoeRadius * 0.78);
+            this.shockwaves.push({
+              x: m.x,
+              y: m.y,
+              maxRadius: blastR,
+              color: p.skill.color,
+              secondaryColor: p.skill.secondaryColor,
+              life: 0,
+              maxLife: 0.24,
+            });
+            const blastDmg = Math.max(1, Math.round(p.damage * 0.65));
+            for (const other of [...this.monsters]) {
+              if (other.id === m.id) continue;
+              if (Math.hypot(other.x - m.x, other.y - m.y) <= blastR + other.radius) {
+                this.applyHitToMonster(other, blastDmg, false, p.skill, true);
+              }
+            }
+          } else if (p.skill.skillId === 'shield_throw') {
+            // Spectral Shield Throw: icy shatter burst hitting surrounding foes on impact!
+            const shatterR = Math.round(p.skill.aoeRadius * 0.9);
+            this.shockwaves.push({
+              x: m.x,
+              y: m.y,
+              maxRadius: shatterR,
+              color: p.skill.color,
+              secondaryColor: p.skill.secondaryColor,
+              life: 0,
+              maxLife: 0.26,
+            });
+            const shardDmg = Math.max(1, Math.round(p.damage * 0.55));
+            for (const other of [...this.monsters]) {
+              if (other.id === m.id) continue;
+              if (Math.hypot(other.x - m.x, other.y - m.y) <= shatterR + other.radius) {
+                this.applyHitToMonster(other, shardDmg, false, p.skill, true);
+              }
+            }
+          }
+
           if (p.pierceLeft > 0) {
             p.pierceLeft -= 1;
             continue;
@@ -3344,6 +3692,10 @@ export class ArpgCombatEngine {
       dmgNumbers: this.dmgNumbers,
       lootBeams: this.lootBeams,
       remoteAllies: Array.from(this.remoteAllies.values()),
+      rfActive: this.rfActive && Boolean(this.getEquippedRfSkill()?.usable),
+      rfRadius: this.getEquippedRfSkill()?.aoeRadius || 0,
+      rfColor: this.getEquippedRfSkill()?.color || '#F97316',
+      rfSecondaryColor: this.getEquippedRfSkill()?.secondaryColor || '#FDE047',
     };
   }
 }

@@ -1,5 +1,11 @@
 import React from 'react';
 import { formatAffixLine } from '../game/data/items';
+import {
+  getOffhandClass,
+  getWeaponClass,
+  OFFHAND_CLASS_LABELS,
+  WEAPON_CLASS_LABELS,
+} from '../game/data/skills';
 import { CurrencyId, EquipSlot, FlaskHudState, GearItem, ItemRarity } from '../game/types';
 
 export function rarityTextClass(r: ItemRarity): string {
@@ -481,7 +487,14 @@ export const PoeItemTooltip: React.FC<{
         <div>
           Item Level: <span className="text-[#EDE7DA]">{item.itemLevel}</span>
           {' · '}
-          <span className="uppercase">{item.slot}</span>
+          <span className="uppercase">
+            {item.slot}
+            {item.slot === 'weapon'
+              ? ` (${WEAPON_CLASS_LABELS[getWeaponClass(item)]})`
+              : item.slot === 'offhand'
+              ? ` (${OFFHAND_CLASS_LABELS[getOffhandClass(item)]})`
+              : ''}
+          </span>
         </div>
         {item.rarity === 'unique' && typeof item.legendaryPotential === 'number' && (
           <div className="text-[#F59E0B] font-semibold">

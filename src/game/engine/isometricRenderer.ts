@@ -108,6 +108,10 @@ export class IsometricThreeRenderer {
   private portalRig: PortalRig;
   private cursorReticle: THREE.Mesh;
   private clickRingMesh: THREE.Mesh;
+  private rfGroup: THREE.Group;
+  private rfOuterRing: THREE.Mesh;
+  private rfInnerDisc: THREE.Mesh;
+  private rfRuneRing: THREE.Mesh;
 
   // Pooled 3D VFX
   private projGeo!: THREE.ConeGeometry;
@@ -243,6 +247,55 @@ export class IsometricThreeRenderer {
     this.clickRingMesh.position.y = 0.045;
     this.clickRingMesh.visible = false;
     this.scene.add(this.clickRingMesh);
+
+    // Persistent 3D Righteous Fire Consecrated Flame Aura Rig
+    this.rfGroup = new THREE.Group();
+    this.rfGroup.visible = false;
+    this.rfOuterRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.84, 1.0, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.rfOuterRing.rotation.x = -Math.PI / 2;
+    this.rfOuterRing.position.y = 0.08;
+    this.rfGroup.add(this.rfOuterRing);
+
+    this.rfInnerDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.95, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0xdc2626,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.rfInnerDisc.rotation.x = -Math.PI / 2;
+    this.rfInnerDisc.position.y = 0.06;
+    this.rfGroup.add(this.rfInnerDisc);
+
+    this.rfRuneRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.56, 0.65, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.rfRuneRing.rotation.x = -Math.PI / 2;
+    this.rfRuneRing.position.y = 0.09;
+    this.rfGroup.add(this.rfRuneRing);
+    this.scene.add(this.rfGroup);
 
     // Initialize Pooled VFX Meshes
     this.initVfxPools();
@@ -678,6 +731,27 @@ export class IsometricThreeRenderer {
     this.keyLight.position.set(this.camFocusX + 14, 28, this.camFocusZ + 10);
     this.keyLight.target.position.set(this.camFocusX, 0, this.camFocusZ);
     this.heroLight.position.set(hx, 3.0, hz);
+
+    // 2b. Persistent 3D Righteous Fire Aura Ring around the Exile
+    if (snap.rfActive && !snap.isTown && snap.rfRadius > 0) {
+      this.rfGroup.visible = true;
+      const pulse = 1 + Math.sin(snap.time * 7.5) * 0.035;
+      const worldR = snap.rfRadius * SCALE * pulse;
+      this.rfGroup.position.set(hx, 0, hz);
+      this.rfGroup.scale.set(worldR, 1, worldR);
+      this.rfRuneRing.rotation.z = snap.time * 1.35;
+      this.rfOuterRing.rotation.z = -snap.time * 0.55;
+      const outerMat = this.rfOuterRing.material as THREE.MeshBasicMaterial;
+      outerMat.color.set(snap.rfColor);
+      outerMat.opacity = 0.72 + Math.sin(snap.time * 9) * 0.14;
+      const innerMat = this.rfInnerDisc.material as THREE.MeshBasicMaterial;
+      innerMat.color.set(snap.rfColor);
+      innerMat.opacity = 0.14 + Math.sin(snap.time * 6) * 0.04;
+      const runeMat = this.rfRuneRing.material as THREE.MeshBasicMaterial;
+      runeMat.color.set(snap.rfSecondaryColor);
+    } else {
+      this.rfGroup.visible = false;
+    }
 
     // Move the 3 dynamic torch PointLights to the 3 nearest braziers to the player
     const nearestBraziers = this.brazierRigs

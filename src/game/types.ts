@@ -8,9 +8,33 @@ export type SkillId =
   | 'rift_nova'
   | 'sanguine_blades'
   | 'solar_judgement'
-  | 'gale_barrage';
+  | 'gale_barrage'
+  | 'righteous_fire'
+  | 'kinetic_blast'
+  | 'venom_lash'
+  | 'toxic_rain'
+  | 'cyclone_whirl'
+  | 'shield_throw';
 
-export type SkillTag = 'melee' | 'spell' | 'projectile' | 'aoe' | 'fire' | 'cold' | 'lightning' | 'physical' | 'chaos' | 'strike' | 'bow';
+export type SkillTag =
+  | 'melee'
+  | 'spell'
+  | 'projectile'
+  | 'aoe'
+  | 'fire'
+  | 'cold'
+  | 'lightning'
+  | 'physical'
+  | 'chaos'
+  | 'strike'
+  | 'bow'
+  | 'wand'
+  | 'shield'
+  | 'aura'
+  | 'burn';
+
+export type WeaponClass = 'sword' | 'dagger' | 'sceptre' | 'wand' | 'bow' | 'unarmed';
+export type OffhandClass = 'shield' | 'quiver' | 'focus' | 'none';
 
 export type GemColor = 'crimson' | 'viridian' | 'sapphire';
 
@@ -166,6 +190,16 @@ export interface ActiveSkillDef {
   subtitle: string;
   description: string;
   tags: SkillTag[];
+  /** Path of Exile weapon class restriction. If omitted, usable with any weapon (or unarmed). */
+  allowedWeapons?: Exclude<WeaponClass, 'unarmed'>[];
+  /** Path of Exile off-hand restriction (e.g. 'shield' for Spectral Shield Throw). */
+  requiredOffhand?: Exclude<OffhandClass, 'none'>;
+  /** True for toggleable aura/burn skills like Righteous Fire. */
+  isToggleAura?: boolean;
+  /** Base % of Max Life + ES burned per second (before Fire Resistance) for Righteous Fire. */
+  selfBurnLifePct?: number;
+  /** Authentic PoE Righteous Fire % More Spell Damage buff while active. */
+  spellDamageBuffPct?: number;
   baseDamageType: DamageType;
   baseDamageMin: number;
   baseDamageMax: number;
@@ -433,6 +467,13 @@ export interface CompiledSkillStats {
   secondaryColor: string;
   range: number;
   tags: SkillTag[];
+  usable: boolean;
+  unusableReason?: string;
+  requirementLabel: string;
+  isToggleAura?: boolean;
+  rfBurnDps?: number;
+  rfSelfBurnPerSec?: number;
+  rfSpellDamageBonusPct?: number;
 }
 
 export interface BuildSnapshot {
@@ -459,6 +500,10 @@ export interface BuildSnapshot {
   itemQuantity: number;
   itemRarity: number;
   keystones: string[];
+  equippedWeaponClass: WeaponClass;
+  equippedOffhandClass: OffhandClass;
+  equippedWeaponName?: string;
+  equippedOffhandName?: string;
   primarySkill: CompiledSkillStats;
   secondarySkill: CompiledSkillStats;
   totalEstimatedDps: number;
@@ -537,6 +582,7 @@ export interface CombatHudSnapshot {
   movementMode: MovementMode;
   isTown?: boolean;
   isHideout?: boolean;
+  righteousFireActive?: boolean;
 }
 
 export interface DropLogEntry {
