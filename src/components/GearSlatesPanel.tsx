@@ -8,8 +8,6 @@ import {
 } from 'lucide-react';
 import {
   canItemEquipInSlotKey,
-  findFreeGridSpot,
-  getDefaultEquipSlotKey,
   getItemGridSize,
   getOverlappingItems,
   INVENTORY_COLS,
@@ -101,29 +99,6 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
     setPointer({ x: e.clientX, y: e.clientY });
     const currentEq = state.equipment[slotKey];
 
-    // Ctrl+Click equipped item -> quick unequip to inventory grid
-    if (!held && (e.ctrlKey || e.shiftKey) && currentEq) {
-      const spot = findFreeGridSpot(state.inventory, currentEq, INVENTORY_COLS, INVENTORY_ROWS);
-      if (!spot) {
-        setStatusNotice('Inventory grid is full—make space to unequip.');
-        return;
-      }
-      arpgAudio.playForge(false);
-      onUpdateGearBundle((cur) => {
-        const eq = cur.equipment[slotKey];
-        if (!eq) return cur;
-        const nextEq = { ...cur.equipment };
-        delete nextEq[slotKey];
-        return {
-          ...cur,
-          equipment: nextEq,
-          inventory: [...cur.inventory, { ...eq, gridX: spot.x, gridY: spot.y }],
-        };
-      });
-      setStatusNotice('');
-      return;
-    }
-
     if (!held) {
       if (!currentEq) return;
       setSelectedItemId(currentEq.id);
@@ -180,32 +155,11 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
     setStatusNotice('');
   };
 
-  // Right-click Paper-Doll slot -> quick unequip to grid
-  const handlePaperDollRightClick = (slotKey: EquipSlotKey) => {
+  // Right-click Paper-Doll slot cancels held cursor item (no quick unequip)
+  const handlePaperDollRightClick = () => {
     if (held) {
       setHeld(null);
-      return;
     }
-    const eq = state.equipment[slotKey];
-    if (!eq) return;
-    const spot = findFreeGridSpot(state.inventory, eq, INVENTORY_COLS, INVENTORY_ROWS);
-    if (!spot) {
-      setStatusNotice('No room in 12×5 inventory grid to unequip.');
-      return;
-    }
-    arpgAudio.playForge(false);
-    onUpdateGearBundle((cur) => {
-      const target = cur.equipment[slotKey];
-      if (!target) return cur;
-      const nextEq = { ...cur.equipment };
-      delete nextEq[slotKey];
-      return {
-        ...cur,
-        equipment: nextEq,
-        inventory: [...cur.inventory, { ...target, gridX: spot.x, gridY: spot.y }],
-      };
-    });
-    setStatusNotice('');
   };
 
   // Click an item in the 12×5 Inventory Grid
@@ -213,56 +167,11 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
     setPointer({ x: e.clientX, y: e.clientY });
     setSelectedItemId(item.id);
 
-    // Shift+Click or Ctrl+Click -> Quick-Equip item!
-    if (e.shiftKey || e.ctrlKey) {
-      quickEquipFromInventory(item);
-      return;
-    }
-
     setHeld({
       item,
       origin: { kind: 'inventory', x: item.gridX ?? 0, y: item.gridY ?? 0 },
     });
     setHoveredItem(null);
-  };
-
-  const quickEquipFromInventory = (item: GearItem) => {
-    const targetSlot = getDefaultEquipSlotKey(item, state.equipment);
-    const prevEq = state.equipment[targetSlot];
-    const invWithout = state.inventory.filter((i) => i.id !== item.id);
-
-    if (prevEq) {
-      // Check if previous equipped item fits in freed spot or anywhere in grid
-      const spot =
-        findFreeGridSpot(invWithout, prevEq, INVENTORY_COLS, INVENTORY_ROWS);
-      if (!spot) {
-        setStatusNotice('Inventory grid needs space for swapped equipment.');
-        return;
-      }
-      arpgAudio.playForge(false);
-      onUpdateGearBundle((cur) => ({
-        ...cur,
-        equipment: {
-          ...cur.equipment,
-          [targetSlot]: { ...item, gridX: undefined, gridY: undefined, stashTab: undefined },
-        },
-        inventory: [
-          ...cur.inventory.filter((i) => i.id !== item.id),
-          { ...prevEq, gridX: spot.x, gridY: spot.y, stashTab: undefined },
-        ],
-      }));
-    } else {
-      arpgAudio.playForge(false);
-      onUpdateGearBundle((cur) => ({
-        ...cur,
-        equipment: {
-          ...cur.equipment,
-          [targetSlot]: { ...item, gridX: undefined, gridY: undefined, stashTab: undefined },
-        },
-        inventory: cur.inventory.filter((i) => i.id !== item.id),
-      }));
-    }
-    setStatusNotice('');
   };
 
   // Place held item into 12×5 Inventory Grid (supports 1-item PoE swap!)
@@ -420,7 +329,7 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
             </div>
 
             <span className="text-[10px] font-mono text-[#8E859A]">
-              Click: Pick Up / Place · Right-Click: Equip · 12×5 Grid
+              Left-Click: Pick Up / Place / Equip · 12×5 Grid
             </span>
           </div>
 
@@ -440,18 +349,16 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
               held={held}
               onCellClick={handleGridCellClick}
               onItemClick={handleGridItemClick}
-              onItemRightClick={(it) => {
+              onItemRightClick={() => {
                 if (held) {
                   setHeld(null);
-                  return;
                 }
-                quickEquipFromInventory(it);
               }}
               onHoverItem={handleHover}
             />
           </div>
 
-          {/* Selected Item Quick-Action Bar (Forge / Salvage / Equip) */}
+          {/* Selected Item Quick-Action Bar (Salvage) */}
           {selectedItem && (
             <div className="flex items-center justify-between gap-2 px-3 py-2 rounded bg-[#14111C] border border-[#2F293F]">
               <div className="min-w-0">
@@ -463,14 +370,6 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {isSelectedInInventory && (
-                  <button
-                    onClick={() => quickEquipFromInventory(selectedItem)}
-                    className="px-2.5 py-1 text-[11px] font-semibold rounded bg-[#D4A853] text-[#110F15] hover:bg-[#E5B964]"
-                  >
-                    Equip
-                  </button>
-                )}
                 {isSelectedInInventory && (
                   <button
                     onClick={() => {
@@ -656,7 +555,6 @@ export const GearSlatesPanel: React.FC<GearSlatesPanelProps> = ({
         cellSize={42}
         tooltipHints={[
           'Left-Click: Pick up / Place / Swap',
-          'Right-Click or Shift+Click: Quick Equip / Unequip',
         ]}
       />
     </div>

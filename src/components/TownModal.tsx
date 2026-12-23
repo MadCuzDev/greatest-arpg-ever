@@ -26,7 +26,6 @@ import {
   canItemEquipInSlotKey,
   canPlaceInGrid,
   findFreeGridSpot,
-  getDefaultEquipSlotKey,
   getItemGridSize,
   getOverlappingItems,
   INVENTORY_COLS,
@@ -377,29 +376,6 @@ export const TownModal: React.FC<TownModalProps> = ({
 
     if (!held) {
       if (!currentEq) return;
-      if (e.ctrlKey || e.shiftKey) {
-        const spot = findFreeGridSpot(
-          mode === 'stash' ? state.inventory : visibleVendorInventory,
-          currentEq,
-          INVENTORY_COLS,
-          INVENTORY_ROWS
-        );
-        if (!spot) {
-          setNotice('Inventory grid is full.');
-          return;
-        }
-        arpgAudio.playForge(false);
-        onUpdateGearBundle((cur) => {
-          const nextEq = { ...cur.equipment };
-          delete nextEq[slotKey];
-          return {
-            ...cur,
-            equipment: nextEq,
-            inventory: [...cur.inventory, { ...currentEq, gridX: spot.x, gridY: spot.y }],
-          };
-        });
-        return;
-      }
       setHeld({ item: currentEq, origin: { kind: 'equipment', slotKey } });
       setHoveredItem(null);
       return;
@@ -601,25 +577,16 @@ export const TownModal: React.FC<TownModalProps> = ({
     onClose();
   };
 
-  const quickEquipFromInventory = (item: GearItem) => {
-    const slotKey = getDefaultEquipSlotKey(item, state.equipment);
-    const existing = state.equipment[slotKey];
+  const openSellAndOfferItem = (item: GearItem) => {
+    const spot = findFreeGridSpot([], item, VENDOR_SELL_COLS, VENDOR_SELL_ROWS);
     arpgAudio.playForge(false);
-    onUpdateGearBundle((cur) => {
-      const nextEq = { ...cur.equipment, [slotKey]: { ...item, gridX: undefined, gridY: undefined } };
-      let nextInv = cur.inventory.filter((i) => i.id !== item.id);
-      if (existing) {
-        const spot = findFreeGridSpot(nextInv, existing, INVENTORY_COLS, INVENTORY_ROWS);
-        if (spot) {
-          nextInv = [...nextInv, { ...existing, gridX: spot.x, gridY: spot.y }];
-        } else {
-          // Put swapped item back in original slot if possible
-          nextInv = [...nextInv, { ...existing, gridX: item.gridX ?? 0, gridY: item.gridY ?? 0 }];
-        }
-      }
-      return { ...cur, equipment: nextEq, inventory: nextInv };
-    });
+    setVendorTab('sell');
+    setHeld(null);
     setHoveredItem(null);
+    setHoveredBuyGear(null);
+    setHoveredCustomTooltip(null);
+    setHoveredOfferItemId(null);
+    setOfferedItems(spot ? [{ ...item, gridX: spot.x, gridY: spot.y }] : []);
     setNotice('');
   };
 
@@ -821,28 +788,10 @@ export const TownModal: React.FC<TownModalProps> = ({
                 flasks={flasks}
                 held={held}
                 onClickSlot={handlePaperDollClick}
-                onRightClickSlot={(slotKey) => {
+                onRightClickSlot={() => {
                   if (held) {
                     setHeld(null);
-                    return;
                   }
-                  const eq = state.equipment[slotKey];
-                  if (!eq) return;
-                  const spot = findFreeGridSpot(state.inventory, eq, INVENTORY_COLS, INVENTORY_ROWS);
-                  if (!spot) {
-                    setNotice('Inventory grid is full.');
-                    return;
-                  }
-                  arpgAudio.playForge(false);
-                  onUpdateGearBundle((cur) => {
-                    const nextEq = { ...cur.equipment };
-                    delete nextEq[slotKey];
-                    return {
-                      ...cur,
-                      equipment: nextEq,
-                      inventory: [...cur.inventory, { ...eq, gridX: spot.x, gridY: spot.y }],
-                    };
-                  });
                 }}
                 onHoverItem={handleHover}
               />
@@ -998,7 +947,7 @@ export const TownModal: React.FC<TownModalProps> = ({
         ]
     : [
         'Left-Click: Pick up / Place / Swap in Inventory',
-        'Right-Click or Ctrl+Click: Equip Item',
+        'Ctrl+Click: Open Sell Tab & Offer Item',
       ];
 
   return (
@@ -1559,33 +1508,10 @@ export const TownModal: React.FC<TownModalProps> = ({
               flasks={flasks}
               held={held}
               onClickSlot={handlePaperDollClick}
-              onRightClickSlot={(slotKey) => {
+              onRightClickSlot={() => {
                 if (held) {
                   setHeld(null);
-                  return;
                 }
-                const eq = state.equipment[slotKey];
-                if (!eq) return;
-                const spot = findFreeGridSpot(
-                  visibleVendorInventory,
-                  eq,
-                  INVENTORY_COLS,
-                  INVENTORY_ROWS
-                );
-                if (!spot) {
-                  setNotice('Inventory grid is full.');
-                  return;
-                }
-                arpgAudio.playForge(false);
-                onUpdateGearBundle((cur) => {
-                  const nextEq = { ...cur.equipment };
-                  delete nextEq[slotKey];
-                  return {
-                    ...cur,
-                    equipment: nextEq,
-                    inventory: [...cur.inventory, { ...eq, gridX: spot.x, gridY: spot.y }],
-                  };
-                });
               }}
               onHoverItem={handleHover}
             />
@@ -1628,12 +1554,12 @@ export const TownModal: React.FC<TownModalProps> = ({
                   onCellClick={handlePlaceInInventoryCell}
                   onItemClick={(item, e) => {
                     setPointer({ x: e.clientX, y: e.clientY });
-                    if (vendorTab === 'sell' && (e.ctrlKey || e.shiftKey)) {
+                    if (vendorTab === 'sell' && (e.ctrlKey || e.metaKey || e.shiftKey)) {
                       addItemToOffer(item);
                       return;
                     }
-                    if (vendorTab === 'buy' && (e.ctrlKey || e.shiftKey)) {
-                      quickEquipFromInventory(item);
+                    if (vendorTab === 'buy' && (e.ctrlKey || e.metaKey)) {
+                      openSellAndOfferItem(item);
                       return;
                     }
                     setHeld({
@@ -1649,8 +1575,6 @@ export const TownModal: React.FC<TownModalProps> = ({
                     }
                     if (vendorTab === 'sell') {
                       addItemToOffer(item);
-                    } else {
-                      quickEquipFromInventory(item);
                     }
                   }}
                   onHoverItem={handleHover}
@@ -1661,7 +1585,7 @@ export const TownModal: React.FC<TownModalProps> = ({
                 <span>
                   {vendorTab === 'sell'
                     ? 'Right-Click / Ctrl+Click: Stage item into Your Offer'
-                    : 'Right-Click / Ctrl+Click: Quick Equip'}
+                    : 'Ctrl+Click: Open Sell Tab & Offer Item'}
                 </span>
                 <span>Left-Click: Pick up / Place</span>
               </div>
