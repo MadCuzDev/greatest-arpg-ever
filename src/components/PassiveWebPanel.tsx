@@ -4,8 +4,12 @@ import {
   ORIGINS,
   PASSIVE_NODES,
   PASSIVE_NODE_MAP,
+  PASSIVE_THEME_LIST,
+  PassiveThemeId,
+  PassiveThemeMeta,
   canAllocatePassive,
   canRefundPassive,
+  getPassiveNodeTheme,
 } from '../game/data/passiveWeb';
 import { GameState, PassiveJewel, PassiveNodeDef } from '../game/types';
 
@@ -27,6 +31,7 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(0.42);
   const [search, setSearch] = useState('');
+  const [activeThemeFilter, setActiveThemeFilter] = useState<PassiveThemeId | null>(null);
   const [matchCursor, setMatchCursor] = useState(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string>(ORIGINS[state.origin].startNodeId);
   const draggingRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
@@ -39,6 +44,15 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
 
   const allocatedSet = useMemo(() => new Set(state.allocatedPassives), [state.allocatedPassives]);
   const originStartId = ORIGINS[state.origin].startNodeId;
+
+  // Precompute theme metadata for every passive node once
+  const nodeThemeMap = useMemo(() => {
+    const map: Record<string, PassiveThemeMeta> = {};
+    for (const n of PASSIVE_NODES) {
+      map[n.id] = getPassiveNodeTheme(n);
+    }
+    return map;
+  }, []);
 
   // Deduplicated edges for crisp rendering
   const edges = useMemo(() => {
@@ -60,10 +74,11 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
   const matchingList = useMemo(() => {
     if (!searchLower) return [] as PassiveNodeDef[];
     return PASSIVE_NODES.filter((n) => {
-      const hay = `${n.name} ${n.description} ${n.downside || ''} ${n.cluster || ''} ${n.kind}`.toLowerCase();
+      const theme = nodeThemeMap[n.id];
+      const hay = `${n.name} ${n.description} ${n.downside || ''} ${n.cluster || ''} ${n.kind} ${theme?.label || ''}`.toLowerCase();
       return hay.includes(searchLower);
     });
-  }, [searchLower]);
+  }, [searchLower, nodeThemeMap]);
   const matchingIds = useMemo(() => new Set(matchingList.map((n) => n.id)), [matchingList]);
 
   const jumpToNextMatch = () => {
@@ -77,6 +92,7 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
   };
 
   const selectedNode = PASSIVE_NODE_MAP[selectedNodeId] || PASSIVE_NODES[0];
+  const selectedTheme = nodeThemeMap[selectedNode.id] || PASSIVE_THEME_LIST[0];
   const isSelectedAllocated = allocatedSet.has(selectedNode.id);
   const canAllocSelected = availablePassivePoints > 0 && canAllocatePassive(selectedNode.id, state.allocatedPassives);
   const canRefundSelected =
@@ -128,7 +144,7 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
     selectedNode.kind === 'jewel' ? state.socketedJewels[selectedNode.id] : undefined;
 
   return (
-    <div className="flex flex-col h-full p-4 space-y-3 overflow-hidden">
+    <div className="flex flex-col h-full p-4 space-y-2.5 overflow-hidden">
       {/* Toolbar: Points, Search & Zoom Controls */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3">
@@ -154,7 +170,7 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') jumpToNextMatch();
               }}
-              placeholder="Search crit, proj, jewel..."
+              placeholder="Search fire, crit, proj, jewel..."
               className="pl-8 pr-3 py-1.5 text-xs bg-[#110F17] border border-[#2C2738] rounded text-[#EDE7DA] placeholder-[#6F677D] focus:outline-none focus:border-[#D4A853] w-48"
             />
             {searchLower && (
@@ -209,6 +225,54 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
         </div>
       </div>
 
+      {/* Interactive Theme Color Legend (Click any theme to highlight those nodes) */}
+      <div className="flex items-center gap-1.5 flex-wrap bg-[#120F18] border border-[#262133] rounded-md px-2.5 py-1.5">
+        <span className="text-[10px] font-mono uppercase tracking-wider text-[#8E859A] mr-1">
+          Themes:
+        </span>
+        {PASSIVE_THEME_LIST.map((theme) => {
+          const active = activeThemeFilter === theme.id;
+          return (
+            <button
+              key={theme.id}
+              type="button"
+              onClick={() => setActiveThemeFilter(active ? null : theme.id)}
+              title={`Highlight ${theme.label} nodes`}
+              className={`px-2 py-0.5 rounded text-[10px] font-mono flex items-center gap-1.5 border transition-all ${
+                active
+                  ? 'bg-[#221D2E] text-white shadow-sm'
+                  : activeThemeFilter
+                  ? 'bg-[#14111B] border-[#252030] text-[#7B738A] opacity-65 hover:opacity-100'
+                  : 'bg-[#161320] border-[#2A2536] text-[#C8C0B4] hover:border-[#524869]'
+              }`}
+              style={
+                active
+                  ? { borderColor: theme.accent, boxShadow: `0 0 8px ${theme.edgeTint}` }
+                  : undefined
+              }
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0 border"
+                style={{
+                  backgroundColor: theme.allocFill,
+                  borderColor: theme.accent,
+                }}
+              />
+              <span>{theme.shortLabel}</span>
+            </button>
+          );
+        })}
+        {activeThemeFilter && (
+          <button
+            type="button"
+            onClick={() => setActiveThemeFilter(null)}
+            className="ml-auto px-2 py-0.5 rounded text-[10px] font-mono text-[#D4A853] hover:text-[#FDE68A]"
+          >
+            Clear Filter
+          </button>
+        )}
+      </div>
+
       {/* Main Pan/Zoom SVG Web + Bottom Node Inspector */}
       <div className="flex-1 min-h-[300px] bg-[#0C0A11] border border-[#2A2535] rounded-lg relative overflow-hidden">
         <svg
@@ -228,10 +292,27 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
           <ellipse cx="0" cy="0" rx="1120" ry="945" fill="none" stroke="rgba(212,168,83,0.12)" strokeWidth="3" strokeDasharray="16 12" />
           <ellipse cx="0" cy="0" rx="1425" ry="1202" fill="none" stroke="rgba(200,40,40,0.13)" strokeWidth="3" />
 
-          {/* Inter-webbed Connections */}
+          {/* Inter-webbed Connections (Theme-tinted clusters + golden allocated paths) */}
           {edges.map(([a, b]) => {
             const bothAlloc = allocatedSet.has(a.id) && allocatedSet.has(b.id);
             const oneAlloc = allocatedSet.has(a.id) || allocatedSet.has(b.id);
+            const themeA = nodeThemeMap[a.id];
+            const themeB = nodeThemeMap[b.id];
+            const sameTheme = themeA && themeB && themeA.id === themeB.id;
+            const dimmed =
+              Boolean(activeThemeFilter) &&
+              themeA?.id !== activeThemeFilter &&
+              themeB?.id !== activeThemeFilter &&
+              !bothAlloc;
+
+            const edgeStroke = bothAlloc
+              ? '#D4A853'
+              : oneAlloc
+              ? 'rgba(212,168,83,0.46)'
+              : sameTheme
+              ? themeA.edgeTint
+              : '#2B253A';
+
             return (
               <line
                 key={`${a.id}-${b.id}`}
@@ -239,18 +320,22 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
                 y1={a.y}
                 x2={b.x}
                 y2={b.y}
-                stroke={bothAlloc ? '#D4A853' : oneAlloc ? 'rgba(212,168,83,0.42)' : '#2B253A'}
-                strokeWidth={bothAlloc ? 4.2 : 2.2}
+                stroke={edgeStroke}
+                strokeWidth={bothAlloc ? 4.4 : sameTheme ? 2.4 : 2.0}
+                opacity={dimmed ? 0.22 : 1}
               />
             );
           })}
 
           {/* Passive Nodes */}
           {PASSIVE_NODES.map((node) => {
+            const theme = nodeThemeMap[node.id];
             const alloc = allocatedSet.has(node.id);
             const canAlloc = availablePassivePoints > 0 && canAllocatePassive(node.id, state.allocatedPassives);
             const isSelected = node.id === selectedNode.id;
             const isMatch = matchingIds.has(node.id);
+            const isThemeMatch = Boolean(activeThemeFilter && theme.id === activeThemeFilter);
+            const isDimmed = Boolean(activeThemeFilter && !isThemeMatch && !alloc && !isSelected);
             const hasJewel = node.kind === 'jewel' && Boolean(state.socketedJewels[node.id]);
 
             const r =
@@ -264,27 +349,16 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
                 ? 15
                 : 10;
 
-            const fill = alloc
-              ? node.kind === 'keystone'
-                ? '#7F1D1D'
-                : node.kind === 'origin'
-                ? '#422006'
-                : node.kind === 'jewel'
-                ? '#1E3A8A'
-                : '#352A1B'
-              : '#16131F';
-
+            const fill = alloc ? theme.allocFill : theme.unallocFill;
             const stroke = isSelected
               ? '#FFFFFF'
               : isMatch
               ? '#38BDF8'
               : alloc
-              ? node.kind === 'keystone'
-                ? '#F87171'
-                : '#D4A853'
-              : canAlloc
-              ? '#B8954F'
-              : '#463E5B';
+              ? theme.allocStroke
+              : isThemeMatch
+              ? theme.accent
+              : theme.unallocStroke;
 
             return (
               <g
@@ -293,40 +367,104 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
                 onClick={() => handleNodeClick(node)}
                 onMouseEnter={() => setSelectedNodeId(node.id)}
                 className="cursor-pointer"
+                opacity={isDimmed ? 0.24 : 1}
               >
-                {isMatch && (
-                  <circle cx={node.x} cy={node.y} r={r + 10} fill="rgba(56,189,248,0.18)" stroke="#38BDF8" strokeWidth="2.2" />
+                {/* Search or Theme Filter Highlight Ring */}
+                {(isMatch || isThemeMatch) && (
+                  <circle
+                    cx={node.x}
+                    cy={node.y}
+                    r={r + 9}
+                    fill={isMatch ? 'rgba(56,189,248,0.18)' : theme.edgeTint}
+                    stroke={isMatch ? '#38BDF8' : theme.accent}
+                    strokeWidth="2.2"
+                  />
                 )}
+
+                {/* Allocatable Dashed Gold Halo */}
                 {canAlloc && !alloc && (
-                  <circle cx={node.x} cy={node.y} r={r + 5} fill="none" stroke="#D4A853" strokeWidth="1.6" strokeDasharray="4 3" />
+                  <circle
+                    cx={node.x}
+                    cy={node.y}
+                    r={r + 5}
+                    fill="none"
+                    stroke="#D4A853"
+                    strokeWidth="1.8"
+                    strokeDasharray="4 3"
+                  />
+                )}
+
+                {/* Allocated Golden Outer Aura Ring so allocated path stays unmistakable */}
+                {alloc && (
+                  <circle
+                    cx={node.x}
+                    cy={node.y}
+                    r={r + 3.6}
+                    fill="none"
+                    stroke="#D4A853"
+                    strokeWidth="2.1"
+                    opacity="0.88"
+                  />
                 )}
 
                 {node.kind === 'jewel' ? (
                   <polygon
                     points={`${node.x},${node.y - r} ${node.x + r},${node.y} ${node.x},${node.y + r} ${node.x - r},${node.y}`}
-                    fill={hasJewel ? '#1D4ED8' : fill}
-                    stroke={hasJewel ? '#93C5FD' : stroke}
-                    strokeWidth={isSelected ? 3.5 : 2.5}
+                    fill={hasJewel ? '#0F766E' : fill}
+                    stroke={hasJewel ? '#99F6E4' : stroke}
+                    strokeWidth={isSelected ? 3.5 : 2.6}
                   />
                 ) : (
-                  <circle
-                    cx={node.x}
-                    cy={node.y}
-                    r={r}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={node.kind === 'keystone' || isSelected ? 3.5 : 2.4}
-                  />
+                  <>
+                    <circle
+                      cx={node.x}
+                      cy={node.y}
+                      r={r}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={node.kind === 'keystone' || node.kind === 'origin' || isSelected ? 3.6 : 2.5}
+                    />
+                    {/* Inner thematic emblem details to distinguish Keystones, Notables, Origins & Smalls */}
+                    {(node.kind === 'keystone' || node.kind === 'origin') && (
+                      <circle
+                        cx={node.x}
+                        cy={node.y}
+                        r={r - 6}
+                        fill="none"
+                        stroke={alloc ? '#FFFBEB' : theme.accent}
+                        strokeWidth="1.5"
+                        opacity={alloc ? 0.85 : 0.65}
+                      />
+                    )}
+                    {node.kind === 'notable' && (
+                      <circle
+                        cx={node.x}
+                        cy={node.y}
+                        r={r - 5}
+                        fill="none"
+                        stroke={theme.accent}
+                        strokeWidth="1.3"
+                        opacity={alloc ? 0.9 : 0.55}
+                      />
+                    )}
+                    <circle
+                      cx={node.x}
+                      cy={node.y}
+                      r={node.kind === 'small' ? 3.4 : 4.6}
+                      fill={alloc ? '#FFFBEB' : theme.accent}
+                      opacity={alloc ? 0.92 : 0.72}
+                    />
+                  </>
                 )}
 
                 {(node.kind === 'origin' ||
-                  (node.kind === 'keystone' && (zoom >= 0.25 || isSelected || isMatch)) ||
-                  (node.kind === 'notable' && (zoom >= 0.56 || isSelected || isMatch))) && (
+                  (node.kind === 'keystone' && (zoom >= 0.25 || isSelected || isMatch || isThemeMatch)) ||
+                  (node.kind === 'notable' && (zoom >= 0.56 || isSelected || isMatch || isThemeMatch))) && (
                   <text
                     x={node.x}
                     y={node.y + r + 16}
                     textAnchor="middle"
-                    fill={alloc ? '#F5E6C8' : node.kind === 'keystone' ? '#FCA5A5' : '#9E9589'}
+                    fill={alloc ? '#FFFBEB' : theme.accent}
                     fontSize={node.kind === 'keystone' ? '13.5' : '11'}
                     fontWeight="600"
                     fontFamily="Plus Jakarta Sans, sans-serif"
@@ -339,17 +477,31 @@ export const PassiveWebPanel: React.FC<PassiveWebPanelProps> = ({
           })}
         </svg>
 
-        {/* Legend Strip */}
+        {/* Controls Hint Strip */}
         <div className="absolute top-2.5 left-3 bg-[#110F17]/90 border border-[#282334] rounded px-2.5 py-1 text-[11px] text-[#9E9589] pointer-events-none">
-          Drag to pan · Scroll to zoom · Click glowing node to allocate
+          Drag to pan · Scroll to zoom · Click theme above to filter · Gold halo = Allocated
         </div>
       </div>
 
       {/* Selected Passive Node Inspector & Jewel Socketing */}
       <div className="bg-[#15131B] border border-[#2A2535] rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center gap-2 text-xs flex-wrap">
             <span className="font-display font-bold text-sm text-[#F5E6C8]">{selectedNode.name}</span>
+            <span
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono border"
+              style={{
+                backgroundColor: selectedTheme.unallocFill,
+                borderColor: selectedTheme.unallocStroke,
+                color: selectedTheme.accent,
+              }}
+            >
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: selectedTheme.accent }}
+              />
+              {selectedTheme.label}
+            </span>
             <span className="text-[#8E859A]">·</span>
             <span className="font-mono text-[11px] text-[#D4A853] capitalize">{selectedNode.kind}</span>
             {selectedNode.cluster && (

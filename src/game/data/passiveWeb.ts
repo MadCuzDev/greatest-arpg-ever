@@ -1287,3 +1287,291 @@ export function canRefundPassive(nodeId: string, allocated: string[], originStar
   }
   return visited.size === remaining.size;
 }
+
+export type PassiveThemeId =
+  | 'fire'
+  | 'cold'
+  | 'lightning'
+  | 'chaos'
+  | 'life'
+  | 'es_mana'
+  | 'defense'
+  | 'melee_phys'
+  | 'proj_speed'
+  | 'crit'
+  | 'loot'
+  | 'jewel';
+
+export interface PassiveThemeMeta {
+  id: PassiveThemeId;
+  label: string;
+  shortLabel: string;
+  accent: string; // Bright primary hue (legend dot, badge, glow)
+  unallocFill: string; // Dark tinted interior when unallocated
+  unallocStroke: string; // Distinct muted thematic ring when unallocated
+  allocFill: string; // Rich luminous interior when allocated
+  allocStroke: string; // Crisp bright thematic ring when allocated
+  edgeTint: string; // Subtle connection line tint for nodes in same theme
+}
+
+export const PASSIVE_THEMES: Record<PassiveThemeId, PassiveThemeMeta> = {
+  fire: {
+    id: 'fire',
+    label: 'Fire & Ignite',
+    shortLabel: 'Fire',
+    accent: '#FB923C',
+    unallocFill: '#2B140A',
+    unallocStroke: '#C2571A',
+    allocFill: '#8A300F',
+    allocStroke: '#FDBA74',
+    edgeTint: 'rgba(249, 115, 22, 0.28)',
+  },
+  cold: {
+    id: 'cold',
+    label: 'Cold & Freeze',
+    shortLabel: 'Cold',
+    accent: '#38BDF8',
+    unallocFill: '#0C2030',
+    unallocStroke: '#0284C7',
+    allocFill: '#075985',
+    allocStroke: '#7DD3FC',
+    edgeTint: 'rgba(56, 189, 248, 0.28)',
+  },
+  lightning: {
+    id: 'lightning',
+    label: 'Lightning & Chain',
+    shortLabel: 'Lightning',
+    accent: '#A5B4FC',
+    unallocFill: '#19193A',
+    unallocStroke: '#6366F1',
+    allocFill: '#3730A3',
+    allocStroke: '#C7D2FE',
+    edgeTint: 'rgba(129, 140, 248, 0.28)',
+  },
+  chaos: {
+    id: 'chaos',
+    label: 'Chaos & Void',
+    shortLabel: 'Chaos',
+    accent: '#C084FC',
+    unallocFill: '#221033',
+    unallocStroke: '#9333EA',
+    allocFill: '#6B21A8',
+    allocStroke: '#E9D5FF',
+    edgeTint: 'rgba(192, 132, 252, 0.28)',
+  },
+  life: {
+    id: 'life',
+    label: 'Life & Sustain',
+    shortLabel: 'Life',
+    accent: '#FB7185',
+    unallocFill: '#2D0F18',
+    unallocStroke: '#BE123C',
+    allocFill: '#9F1239',
+    allocStroke: '#FDA4AF',
+    edgeTint: 'rgba(244, 63, 94, 0.28)',
+  },
+  es_mana: {
+    id: 'es_mana',
+    label: 'ES & Arcane',
+    shortLabel: 'ES / Spell',
+    accent: '#60A5FA',
+    unallocFill: '#101C3A',
+    unallocStroke: '#2563EB',
+    allocFill: '#1D4ED8',
+    allocStroke: '#93C5FD',
+    edgeTint: 'rgba(96, 165, 250, 0.28)',
+  },
+  defense: {
+    id: 'defense',
+    label: 'Armor & Res',
+    shortLabel: 'Armor',
+    accent: '#CBD5E1',
+    unallocFill: '#1E232E',
+    unallocStroke: '#64748B',
+    allocFill: '#475569',
+    allocStroke: '#F1F5F9',
+    edgeTint: 'rgba(148, 163, 184, 0.28)',
+  },
+  melee_phys: {
+    id: 'melee_phys',
+    label: 'Melee & Bleed',
+    shortLabel: 'Melee',
+    accent: '#F87171',
+    unallocFill: '#2D1111',
+    unallocStroke: '#B91C1C',
+    allocFill: '#991B1B',
+    allocStroke: '#FCA5A5',
+    edgeTint: 'rgba(239, 68, 68, 0.28)',
+  },
+  proj_speed: {
+    id: 'proj_speed',
+    label: 'Proj & Speed',
+    shortLabel: 'Proj / Spd',
+    accent: '#34D399',
+    unallocFill: '#0C261D',
+    unallocStroke: '#059669',
+    allocFill: '#047857',
+    allocStroke: '#6EE7B7',
+    edgeTint: 'rgba(52, 211, 153, 0.28)',
+  },
+  crit: {
+    id: 'crit',
+    label: 'Crit & Execute',
+    shortLabel: 'Crit',
+    accent: '#FACC15',
+    unallocFill: '#2B220B',
+    unallocStroke: '#CA8A04',
+    allocFill: '#A16207',
+    allocStroke: '#FEF08A',
+    edgeTint: 'rgba(250, 204, 21, 0.28)',
+  },
+  loot: {
+    id: 'loot',
+    label: 'Fortune & Relic',
+    shortLabel: 'Fortune',
+    accent: '#E6BE6A',
+    unallocFill: '#261D11',
+    unallocStroke: '#9E7937',
+    allocFill: '#78571D',
+    allocStroke: '#FDE68A',
+    edgeTint: 'rgba(212, 168, 83, 0.28)',
+  },
+  jewel: {
+    id: 'jewel',
+    label: 'Jewel Socket',
+    shortLabel: 'Jewel',
+    accent: '#2DD4BF',
+    unallocFill: '#0F292B',
+    unallocStroke: '#0D9488',
+    allocFill: '#0F766E',
+    allocStroke: '#99F6E4',
+    edgeTint: 'rgba(45, 212, 191, 0.30)',
+  },
+};
+
+export const PASSIVE_THEME_LIST: PassiveThemeMeta[] = [
+  PASSIVE_THEMES.fire,
+  PASSIVE_THEMES.cold,
+  PASSIVE_THEMES.lightning,
+  PASSIVE_THEMES.chaos,
+  PASSIVE_THEMES.melee_phys,
+  PASSIVE_THEMES.proj_speed,
+  PASSIVE_THEMES.crit,
+  PASSIVE_THEMES.es_mana,
+  PASSIVE_THEMES.life,
+  PASSIVE_THEMES.defense,
+  PASSIVE_THEMES.loot,
+  PASSIVE_THEMES.jewel,
+];
+
+export function getPassiveNodeTheme(node: PassiveNodeDef): PassiveThemeMeta {
+  if (node.kind === 'jewel') return PASSIVE_THEMES.jewel;
+  if (node.kind === 'origin') {
+    if (node.origin === 'vanguard') return PASSIVE_THEMES.fire;
+    if (node.origin === 'shadow') return PASSIVE_THEMES.proj_speed;
+    return PASSIVE_THEMES.es_mana;
+  }
+
+  const s = node.stats || {};
+  const scores: Record<Exclude<PassiveThemeId, 'jewel'>, number> = {
+    fire: 0,
+    cold: 0,
+    lightning: 0,
+    chaos: 0,
+    life: 0,
+    es_mana: 0,
+    defense: 0,
+    melee_phys: 0,
+    proj_speed: 0,
+    crit: 0,
+    loot: 0,
+  };
+
+  // Stat-driven weights
+  if (s.incFire) scores.fire += 4;
+  if (s.flatFire) scores.fire += 3;
+  if (s.igniteChance) scores.fire += 4;
+  if (s.physToFirePct) scores.fire += 4;
+  if (s.explodeOnDeathPct) scores.fire += 1.5;
+
+  if (s.incCold) scores.cold += 4;
+  if (s.flatCold) scores.cold += 3;
+  if (s.chillChance) scores.cold += 4;
+  if (s.physToColdPct) scores.cold += 4;
+  if (s.crimsonShatter) scores.cold += 3;
+
+  if (s.incLightning) scores.lightning += 4;
+  if (s.flatLightning) scores.lightning += 3;
+  if (s.shockChance) scores.lightning += 4;
+  if (s.physToLightningPct) scores.lightning += 4;
+  if (s.chainCount) scores.lightning += 2.5;
+
+  if (s.incChaos) scores.chaos += 4;
+  if (s.flatChaos) scores.chaos += 3;
+  if (s.fireToChaosPct) scores.chaos += 5;
+  if (s.chaosRes && !s.fireRes && !s.armor) scores.chaos += 2;
+
+  if (s.maxLife) scores.life += 3;
+  if (s.incLife) scores.life += 3.5;
+  if (s.lifeRegen) scores.life += 3;
+  if (s.lifeLeechPct) scores.life += 2.5;
+
+  if (s.maxWard) scores.es_mana += 3.5;
+  if (s.incEnergyShield) scores.es_mana += 4;
+  if (s.maxMana) scores.es_mana += 3;
+  if (s.incMana) scores.es_mana += 3;
+  if (s.manaRegen || s.incManaRegen || s.manaLeechPct || s.reducedManaCost) scores.es_mana += 3;
+  if (s.incSpell) scores.es_mana += 3.5;
+  if (s.castSpeed || s.moreCastSpeed) scores.es_mana += 2.5;
+
+  if (s.armor) scores.defense += 4;
+  if (s.fireRes && s.coldRes && s.lightningRes) scores.defense += 4;
+
+  if (s.incMelee) scores.melee_phys += 4.5;
+  if (s.incPhys || s.flatPhys) scores.melee_phys += 3.5;
+  if (s.bleedChance) scores.melee_phys += 4;
+  if (s.aoeRadius || s.moreAoeRadius || s.incAoeDamage) scores.melee_phys += 2.2;
+
+  if (s.extraProjectiles) scores.proj_speed += 4;
+  if (s.incProjectile) scores.proj_speed += 4;
+  if (s.pierceCount || s.forkCount || s.projectileReturn || s.randomProjectileDirections) scores.proj_speed += 3.5;
+  if (s.attackSpeed || s.moreAttackSpeed) scores.proj_speed += 2.5;
+  if (s.moveSpeed || s.evasion) scores.proj_speed += 2.2;
+
+  if (s.critChance) scores.crit += 3.5;
+  if (s.flatCritChance) scores.crit += 4.5;
+  if (s.critMulti) scores.crit += 3.5;
+  if (s.castOnCritEnabled) scores.crit += 4.5;
+  if (s.doubleCastChance) scores.crit += 2;
+
+  if (s.itemQuantity || s.itemRarity) scores.loot += 5;
+  if (s.skillLevelAll) scores.loot += 2.5;
+
+  // Cluster & name contextual reinforcement so wheels share cohesive color identity
+  const text = `${node.cluster || ''} ${node.name}`.toLowerCase();
+  if (/pyro|infernal|supernova|fire|ember|flame|cinder|ash|crucible/.test(text) && !/frostfire/.test(text)) {
+    scores.fire += 3.5;
+  }
+  if (/glacial|cryo|zero|frost|cold|rime|ice/.test(text)) scores.cold += 3.5;
+  if (/storm|voltaic|tempest|lightning|thunder|arc/.test(text)) scores.lightning += 3.5;
+  if (/void|chaos|venom|nightshade|abyss|plague/.test(text)) scores.chaos += 3.5;
+  if (/vitality|bloodline|titanblood|immortal|life/.test(text)) scores.life += 3.5;
+  if (/arcane|arcana|eldritch|mana|sanctum|spell/.test(text)) scores.es_mana += 3.5;
+  if (/bastion|fortress|juggernaut|iron|monolith|citadel|adamant/.test(text)) scores.defense += 3.5;
+  if (/bleed|hemorrhage|rending|sanguine|colossus|seismic|worldshaker|tectonic|breaker|vanguard|slaughter/.test(text)) {
+    scores.melee_phys += 3.5;
+  }
+  if (/gale|volley|arrow|salvo|quiver|ricochet|quicksilver|marksman/.test(text)) scores.proj_speed += 3.5;
+  if (/assassin|execution|nightblade|phantom|crit/.test(text)) scores.crit += 3.5;
+  if (/fortune|reliquary|nexus/.test(text)) scores.loot += 3.5;
+
+  let best: Exclude<PassiveThemeId, 'jewel'> = 'loot';
+  let bestScore = -1;
+  for (const key of Object.keys(scores) as Exclude<PassiveThemeId, 'jewel'>[]) {
+    if (scores[key] > bestScore) {
+      bestScore = scores[key];
+      best = key;
+    }
+  }
+  return PASSIVE_THEMES[best];
+}
